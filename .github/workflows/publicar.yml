@@ -1,0 +1,112 @@
+# Compila o Muse para o Devil's Eye, assina com a sua chave e publica em Releases, de onde a placa se atualiza.
+name: Compilar e publicar
+
+on:
+  push:
+    branches: [main, master]
+    paths: [versao.txt]
+  workflow_dispatch:
+    inputs:
+      trocar_chave:
+        description: "Trocar a chave de assinatura (cada placa vai precisar do cabo uma vez)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publicar
+  cancel-in-progress: false
+
+env:
+  # O ESP-IDF que o SDK do Muse exige, 6.0.3, pela mesma imagem que o CI do SDK usa.
+  IDF: espressif/idf@sha256:54278f2c01e6e759502e2f04c9103589c17528923426f4d63193490c7a08f555
+
+jobs:
+  compilar:
+    name: Compilar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      versao: ${{ steps.versao.outputs.versao }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Conferir a versão
+        id: versao
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEM_CHAVE: ${{ secrets.CHAVE_DE_ASSINATURA != '' }}
+        run: bash ci/versao.sh
+
+      - name: Baixar o ESP-IDF 6.0.3
+        run: for _ in 1 2 3; do timeout 600 docker pull -q "$IDF" && exit 0; done; exit 1
+
+      # Aqui rodam o SDK e as bibliotecas que ele baixa: nada de chave nem de permissão de escrita.
+      - name: Compilar
+        env:
+          VERSAO: ${{ steps.versao.outputs.versao }}
+          REPOSITORIO: ${{ github.repository }}
+        run: docker run --rm -v "$PWD:/obra" -w /obra -e VERSAO -e REPOSITORIO "$IDF" bash ci/compilar.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: firmware-sem-assinatura
+          path: saida
+          if-no-files-found: error
+          retention-days: 30
+
+  publicar:
+    name: Assinar e publicar
+    needs: compilar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSAO: ${{ needs.compilar.outputs.versao }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: firmware-sem-assinatura
+          path: saida
+
+      # O mesmo pacote que o núcleo 4.0.0 da IDE do Arduino instala, com o hash que a Espressif publica nele.
+      - name: Baixar o espsecure
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/esptool.tgz" https://github.com/espressif/esptool/releases/download/v5.3.1/esptool-v5.3.1-linux-amd64.tar.gz
+          echo "e9cc641f8e4a0b644b52836d7a6b59f3c6d3261213c5ccc41f8f3c3035d06aa4  $RUNNER_TEMP/esptool.tgz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/esptool.tgz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/esptool-linux-amd64" >> "$GITHUB_PATH"
+
+      - name: Buscar a chave pública do último release
+        run: |
+          if [ -n "$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')" ]; then
+            gh release download --pattern chave-publica.txt --output anterior.txt
+          fi
+
+      - name: Assinar
+        env:
+          CHAVE: ${{ secrets.CHAVE_DE_ASSINATURA }}
+          CHAVE_ANTERIOR: anterior.txt
+          TROCAR_CHAVE: ${{ inputs.trocar_chave || false }}
+        run: bash ci/assinar.sh
+
+      - name: Publicar
+        run: |
+          {
+            cat NOVIDADES.md
+            echo
+            echo "**Placa já com atualização pela internet:** ela encontra esta versão sozinha em até um dia."
+            echo
+            echo "**Primeira gravação, pelo cabo:** baixe \`MuseDevilsEye.zip\`, extraia e abra na IDE do Arduino."
+          } > notas.md
+          gh release create "v$VERSAO" --target "$GITHUB_SHA" --title "Muse $VERSAO" --notes-file notas.md --latest saida/release/*
