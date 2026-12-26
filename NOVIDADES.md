@@ -1,0 +1,1 @@
+- Atualização pela internet, a partir dos releases deste repositório.
