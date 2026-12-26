@@ -58,7 +58,7 @@ index ceedfc77..d3b52aa0 100644
          list(APPEND srcs "boards/board_fnk0104b.c")
      elseif(CONFIG_MUSE_BOARD_GUITION_JC3248W535)
 diff --git a/esp32/components/muse/Kconfig b/esp32/components/muse/Kconfig
-index 9679161b..ba3df2c3 100644
+index 9679161b..6922fc67 100644
 --- a/esp32/components/muse/Kconfig
 +++ b/esp32/components/muse/Kconfig
 @@ -307,6 +307,10 @@ menu "Muse"
@@ -80,7 +80,7 @@ index 9679161b..ba3df2c3 100644
          default "fnk0104b" if MUSE_BOARD_FNK0104B
          default "guition_jc3248w535" if MUSE_BOARD_GUITION_JC3248W535
          default "waveshare_s3_lcd7" if MUSE_BOARD_WAVESHARE_S3_LCD7
-@@ -573,6 +578,230 @@ menu "Muse"
+@@ -573,6 +578,229 @@ menu "Muse"
              the photo isn't kept once it has gone up. Another camera board
              adds its capture to muse_photo_note.c and to this dependency.
  
@@ -163,26 +163,25 @@ index 9679161b..ba3df2c3 100644
 +        default -1
 +        help
 +            The stock firmware sets GPIO32 as the backlight, but the displays
-+            light without it. If a unit's backlight does follow a GPIO
-+            (devices/ll-cardis-m.md has the test), name it here and the
-+            brightness drives it by PWM; move the talk button elsewhere if
-+            it's GPIO32.
++            light without it, and their connectors have no wire for it. If a
++            unit's backlight does follow a GPIO, name it here and the
++            brightness drives it by PWM.
 +
 +    config MUSE_LL_CARDIS_M_TALK_GPIO
-+        int "Talk button GPIO (to GND)"
-+        default 32
++        int "Talk button GPIO (low when pressed)"
++        default 22
 +        help
-+            Confirms pairing with a press; holding it records a voice note
-+            where there's a microphone. With no button fitted, touching the
-+            pin to GND is the press.
++            22 is the pair of pads KEY1. Confirms pairing with a press;
++            holding it records a voice note where there's a microphone. With
++            no button fitted, joining the two pads is the press.
 +
 +    config MUSE_LL_CARDIS_M_MENU_GPIO
-+        int "Menu button GPIO (to GND)"
-+        default 33
++        int "Menu button GPIO (low when pressed)"
++        default 19
 +        help
-+            Opens and moves through the menu, moves through a question's
-+            options (a longer hold answers), and held 5 s forgets the pairing
-+            and Wi-Fi.
++            19 is the pair of pads KEY2. Opens and moves through the menu,
++            moves through a question's options (a longer hold answers), and
++            held 5 s forgets the pairing and Wi-Fi.
 +
 +    config MUSE_LL_CARDIS_M_VOICE
 +        bool "Look for an added INMP441 microphone and MAX98357A amplifier"
@@ -200,7 +199,7 @@ index 9679161b..ba3df2c3 100644
 +    config MUSE_LL_CARDIS_M_MIC_WS_GPIO
 +        int "INMP441 WS GPIO"
 +        depends on MUSE_LL_CARDIS_M_VOICE
-+        default 19
++        default 32
 +
 +    config MUSE_LL_CARDIS_M_MIC_SD_GPIO
 +        int "INMP441 SD GPIO"
@@ -210,7 +209,7 @@ index 9679161b..ba3df2c3 100644
 +    config MUSE_LL_CARDIS_M_SPK_BCLK_GPIO
 +        int "MAX98357A BCLK GPIO"
 +        depends on MUSE_LL_CARDIS_M_VOICE
-+        default 22
++        default 33
 +
 +    config MUSE_LL_CARDIS_M_SPK_WS_GPIO
 +        int "MAX98357A LRC GPIO"
@@ -313,7 +312,7 @@ index 9679161b..ba3df2c3 100644
          depends on MUSE_BOARD_M5STACK_STACKCHAN && !MUSE_WASM_APPS
 diff --git a/esp32/components/muse/boards/board_ll_cardis_m.c b/esp32/components/muse/boards/board_ll_cardis_m.c
 new file mode 100644
-index 00000000..5da8c53a
+index 00000000..70673d46
 --- /dev/null
 +++ b/esp32/components/muse/boards/board_ll_cardis_m.c
 @@ -0,0 +1,548 @@
@@ -560,8 +559,8 @@ index 00000000..5da8c53a
 +{
 +    switch (esp_reset_reason()) {
 +    case ESP_RST_BROWNOUT:
-+        return SAY("The supply dropped. Use a good 5 V 2 A supply and a short cable.",
-+                   "A tensão caiu. Use uma boa fonte de 5 V, 2 A, e cabo curto.");
++        return SAY("The supply dropped. Use a good 12 V supply and a short cable.",
++                   "A tensão caiu. Use uma boa fonte de 12 V e cabo curto.");
 +    case ESP_RST_PANIC:
 +        return SAY("A program error. The serial log has the details.",
 +                   "Erro no programa. O log serial tem os detalhes.");
@@ -805,7 +804,7 @@ index 00000000..5da8c53a
 +
 +/* ---- power ----------------------------------------------------------------- */
 +
-+/* No battery and no power switch: always on its 5 V supply, which keeps the displays on (screen_on_external_power). */
++/* No battery and no power switch: always on its 12 V supply, which keeps the displays on (screen_on_external_power). */
 +static esp_err_t read_power(muse_power_t *out)
 +{
 +    *out = (muse_power_t){ .battery_pct = -1, .usb = true };
@@ -1650,10 +1649,10 @@ index 00000000..21dfaa4f
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_config.c b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
 new file mode 100644
-index 00000000..df90a9b0
+index 00000000..51861b0f
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,219 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -1781,6 +1780,20 @@ index 00000000..df90a9b0
 +    }
 +}
 +
++/* The installer up to 1.2.0 wrote every setting, with buttons and voice on pins that turned out to have no pad (32, 33) or
++ * to be the KEY pads' (19, 22). A unit with just those four chose none of them: they become today's. */
++static bool move_first_pins(void)
++{
++    if (s_config.talk != 32 || s_config.menu != 33 || s_config.mic_ws != 19 || s_config.spk_bclk != 22) {
++        return false;
++    }
++    s_config.talk = DEFAULTS.talk;
++    s_config.menu = DEFAULTS.menu;
++    s_config.mic_ws = DEFAULTS.mic_ws;
++    s_config.spk_bclk = DEFAULTS.spk_bclk;
++    return true;
++}
++
 +bool cardis_pins_ok(const cardis_config_t *c)
 +{
 +    const int16_t pins[] = { c->cs2, c->strip, c->backlight, c->talk, c->menu, c->mic_bclk, c->mic_ws,
@@ -1824,6 +1837,9 @@ index 00000000..df90a9b0
 +        *FIELDS[i].to = (int16_t)v;
 +    }
 +    nvs_close(h);
++    if (move_first_pins()) {
++        ESP_LOGI(TAG, "the first installer's pins: the buttons are on KEY1 and KEY2 now");
++    }
 +    free_voice_pins();
 +    if (!cardis_pins_ok(&s_config)) {
 +        ESP_LOGE(TAG, "a pin that isn't free on this board, or one used twice: every pin is at its default");
@@ -2301,10 +2317,10 @@ index 00000000..e4c67eb9
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
 new file mode 100644
-index 00000000..d282464c
+index 00000000..916582f5
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
-@@ -0,0 +1,1310 @@
+@@ -0,0 +1,1320 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2946,6 +2962,17 @@ index 00000000..d282464c
 +             (unsigned)(up % 60), esp_app_get_description()->version);
 +}
 +
++/* Where a button goes: as the board marks its pads, or the GPIO of one its owner put elsewhere. */
++#define PADS(gpio) pads(gpio, (char[12]){ 0 })
++static const char *pads(int gpio, char name[12])
++{
++    if (gpio == CARDIS_KEY1 || gpio == CARDIS_KEY2) {
++        return gpio == CARDIS_KEY1 ? "KEY1" : "KEY2";
++    }
++    snprintf(name, 12, "GPIO%d", gpio);
++    return name;
++}
++
 +static const char *gadget_name(void)
 +{
 +    static muse_ble_status_t b;
@@ -3042,9 +3069,9 @@ index 00000000..d282464c
 +                       "Instala sozinha às 3h. Para instalar agora, aperte o botão de falar."));
 +        } else {
 +            snprintf(s_body + n, sizeof(s_body) - n,
-+                     T("Press the talk button (GPIO%d to GND) to install, or menu for later.",
-+                       "Aperte o botão de falar (GPIO%d no GND) para instalar, ou menu para depois."),
-+                     CARDIS_TALK);
++                     T("Press the talk button (%s) to install, or menu (%s) for later.",
++                       "Aperte o botão de falar (%s) para instalar, ou menu (%s) para depois."),
++                     PADS(CARDIS_TALK), PADS(CARDIS_MENU));
 +        }
 +        return true;
 +    }
@@ -3104,9 +3131,8 @@ index 00000000..d282464c
 +        }
 +        p->title = T("Pair now?", "Parear agora?");
 +        snprintf(s_body, sizeof(s_body),
-+                 T("Press the talk button, or touch GPIO%d to GND for a moment.",
-+                   "Aperte o botão de falar, ou encoste o GPIO%d no GND por um instante."),
-+                 CARDIS_TALK);
++                 T("Press the talk button (%s) for a moment.", "Aperte o botão de falar (%s) por um instante."),
++                 PADS(CARDIS_TALK));
 +        return true;
 +    }
 +    if (link == MUSE_LINK_UNPAIRED || link == MUSE_LINK_PAIRING) {
@@ -4090,10 +4116,10 @@ index 00000000..a70be05e
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
 new file mode 100644
-index 00000000..16786e73
+index 00000000..e53b4b13
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,143 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -4129,10 +4155,17 @@ index 00000000..16786e73
 + * none of them twice. That leaves out GPIO6 to 11 (flash), 16 and 17 (PSRAM:
 + * driving them hangs the board), 12 (high at power-on it sets the flash to
 + * 1.8 V), 0 (download mode), 1 and 3 (the console) and the panels' own.
++ *
++ * Of these only 4 (pad P24) and 13 (pad P20) come out as they are. 22 and 19
++ * are behind the pads KEY1 and KEY2, two for a button each: a transistor pulls
++ * the pin low while they're joined, as the stock firmware reads them. The
++ * others are at the chip's own pins alone.
 + */
 +#define CARDIS_FREE_PINS \
 +    (1ULL << 4 | 1ULL << 5 | 1ULL << 13 | 1ULL << 18 | 1ULL << 19 | 1ULL << 21 | 1ULL << 22 | 1ULL << 23 | \
 +     1ULL << 25 | 1ULL << 32 | 1ULL << 33)
++#define CARDIS_KEY1 22
++#define CARDIS_KEY2 19
 +#define CARDIS_BIT(pin) ((pin) >= 0 ? 1ULL << ((pin) & 63) : 0ULL)
 +#define CARDIS_CLAIM(taken, pin) \
 +    static_assert(!(CARDIS_BIT(pin) & ~CARDIS_FREE_PINS), #pin " isn't one of the board's free pins"); \
@@ -4692,10 +4725,10 @@ index 00000000..196d0920
 +- Commands work only while it's connected.
 diff --git a/esp32/devices/ll-cardis-m.md b/esp32/devices/ll-cardis-m.md
 new file mode 100644
-index 00000000..c9ffb710
+index 00000000..bf102f3d
 --- /dev/null
 +++ b/esp32/devices/ll-cardis-m.md
-@@ -0,0 +1,548 @@
+@@ -0,0 +1,569 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -4763,17 +4796,21 @@ index 00000000..c9ffb710
 +| Sinal | GPIO | Liga em |
 +| --- | --- | --- |
 +| Dados da fita de LED | 4 (pad P24) | DIN da fita |
-+| Botão de falar | 32 | GND, sem resistor |
-+| Botão de menu | 33 | GND, sem resistor |
++| Botão de falar | 22 (pads KEY1) | entre os dois furos do KEY1 |
++| Botão de menu | 19 (pads KEY2) | entre os dois furos do KEY2 |
 +| INMP441 SCK | 18 | SCK |
-+| INMP441 WS | 19 | WS |
++| INMP441 WS | 32 | WS |
 +| INMP441 SD | 21 | SD |
-+| MAX98357A BCLK | 22 | BCLK |
++| MAX98357A BCLK | 33 | BCLK |
 +| MAX98357A LRC | 23 | LRC |
 +| MAX98357A DIN | 25 | DIN |
 +
 +A compilação recusa qualquer pino que não esteja na lista dos livres (4, 5, 13,
 +18, 19, 21, 22, 23, 25, 32 e 33) ou que seja usado duas vezes.
++
++**O que tem ponto de solda.** Só o GPIO4 (P24), o GPIO13 (P20, usado pelo CS do
++display 2) e os KEY1 e KEY2. Os outros livres existem apenas nas pernas do ESP32,
++que têm 0,4 mm entre centros. Isso inclui os pinos da voz.
 +
 +### Nunca use
 +
@@ -4785,23 +4822,17 @@ index 00000000..c9ffb710
 +| 0, 2 e 15 | pinos de boot |
 +| 1 e 3 | console e gravação |
 +
-+### Teste de 1 minuto: GPIO32 e GPIO19
++### De onde vêm os pinos dos KEY
 +
-+O firmware de fábrica configura o GPIO32 como luz de fundo e lê um botão no
-+GPIO19. Nesta placa os displays acendem sem ninguém acionar o GPIO32, por isso
-+ele foi usado para o botão de falar. Confirme antes de soldar:
++Do firmware de fábrica, guardado em `Backup do Firmware Original` no repositório
++tiktok_followers_display. O `display.mpy` cria `KEY1` no GPIO22 e `KEY2` no
++GPIO19, os dois como entrada com pull-up, e trata 0 como apertado. O `boot.py`
++repete o GPIO19 com o nome `key2`. Na placa, duas trilhas saem dessas pernas do
++ESP32 e vão até R5 e R6, junto dos KEY.
 +
-+1. Com a placa ligada e mostrando imagem, encoste um resistor de 1 kΩ entre o
-+   GPIO32 e o GND.
-+2. **Nada muda:** o GPIO32 está livre. Siga com a pinagem acima.
-+3. **Os displays apagam ou escurecem:** ele controla a luz de fundo. Em
-+   `idf.py menuconfig`, na seção "LL-CARDIS-M (Devil's Eye V6.0)", ponha 32 em
-+   "Backlight GPIO" e mude o botão de falar para o GPIO5. O brilho passa a ser
-+   feito pela luz de fundo de verdade, que gasta menos energia.
-+4. Com a placa desligada, meça com o multímetro em continuidade se algum botão
-+   ou componente liga o GPIO19 a outro ponto. Sem ligação nenhuma, o WS do
-+   microfone pode ficar nele. Havendo ligação, escolha outro pino livre na mesma
-+   tela de configuração.
++O mesmo arquivo cria `LED1` no GPIO18, como saída. A placa tem os pads LED1 e
++LED2 sem LED montado. O firmware de fábrica também aciona o GPIO32 como luz de
++fundo, mas o conector do display não tem fio para isso.
 +
 +## Os dois displays
 +
@@ -4893,13 +4924,14 @@ index 00000000..c9ffb710
 +
 +## Alimentação
 +
-+- A fonte de fábrica desta placa é fraca. Use 5 V, 2 A, com cabo curto.
++- A placa é de **12 V**, no conector P5. A fonte de fábrica é fraca: use uma de
++  12 V estável, de 1 A ou mais, com cabo curto.
 +- O porte já economiza: brilho inicial de 60%, Wi-Fi com potência máxima de
 +  15 dBm e economia de energia, e PSRAM a 40 MHz.
 +- Se a tensão cair, a placa reinicia com o Wi-Fi mais fraco e o painel mostra
 +  "A tensão caiu". Isso indica fonte ou cabo, não defeito do programa.
 +- O brilho escurece a imagem, não a luz de fundo. O preto continua levemente
-+  aceso e a economia é pequena, a menos que o GPIO32 seja a luz de fundo.
++  aceso e a economia é pequena.
 +
 +## Ligações opcionais
 +
@@ -4910,8 +4942,27 @@ index 00000000..c9ffb710
 +
 +| Botão | Ligação | Função |
 +| --- | --- | --- |
-+| Falar | GPIO32 e GND | toque confirma o pareamento, segurar grava, soltar envia |
-+| Menu | GPIO33 e GND | abre o menu e desce, em uma pergunta passa as opções |
++| Falar | os dois furos do KEY1 | toque confirma o pareamento, segurar grava, soltar envia |
++| Menu | os dois furos do KEY2 | abre o menu e desce, em uma pergunta passa as opções |
++
++Use botões comuns, normalmente abertos, de dois fios. Não precisam de resistor nem
++de GND. Entre os furos e o ESP32 há um transistor por KEY (Q2 e Q3), que leva o
++pino a 0 quando os furos são unidos.
++
++**Confira antes de soldar**, porque um dos furos pode ter a tensão da fonte:
++
++1. Placa desligada, multímetro em continuidade: nenhum furo dos KEY pode apitar
++   com o GND.
++2. Placa ligada nos seus 12 V, multímetro na escala de 20 V DC, ponta preta no
++   GND: anote a tensão dos quatro furos. O esperado, em cada KEY, é um furo com tensão, igual nos dois
++   KEY, e o outro perto de 0 V. Pelas trilhas, o que tem tensão é o quadrado.
++3. Deu isso: una os dois furos do KEY1 com uma pinça por um instante. Na tela da
++   configuração, o display 2 passa para o próximo passo. Na tela "Parear agora?",
++   a placa confirma.
++4. Algum furo apitou com o GND, ou nenhum tem tensão: não una os furos. O circuito
++   é outro e o botão se liga de outro jeito.
++
++Nunca ligue um furo dos KEY direto a um GPIO, a um pad ou ao GND.
 +
 +Em uma pergunta do Muse, um toque no botão de menu passa para a próxima opção e
 +segurar por quase 1 segundo responde. Também dá para responder pelo app.
@@ -4921,18 +4972,21 @@ index 00000000..c9ffb710
 +com voz segurar esse botão grava. Sem pareamento, os mesmos 5 segundos abrem o
 +assistente para trocar o token.
 +
-+Sem botões, encoste um fio do GPIO32 ao GND por um instante: é o mesmo que
-+apertar.
++Sem botões, una os dois furos do KEY1 por um instante: é o mesmo que apertar.
 +
 +### Voz: INMP441 e MAX98357A
 +
++**Os sinais da voz não têm furo nem pad nesta placa.** Ligar as peças exige soldar
++fios finos nas pernas do ESP32, com microscópio e prática. Sem elas, tudo funciona
++por texto.
++
 +| INMP441 | Placa | | MAX98357A | Placa ou fonte |
 +| --- | --- | --- | --- | --- |
-+| VDD | **3V3** | | VIN | **5 V de fonte separada** |
++| VDD | **3V3** | | VIN | **5 V de fonte separada**, nunca 12 V |
 +| GND | GND | | GND | GND, unido ao da placa |
-+| L/R | GND | | BCLK | GPIO22 |
++| L/R | GND | | BCLK | GPIO33 |
 +| SCK | GPIO18 | | LRC | GPIO23 |
-+| WS | GPIO19 | | DIN | GPIO25 |
++| WS | GPIO32 | | DIN | GPIO25 |
 +| SD | GPIO21 | | SD | deixe solto |
 +
 +- **Nunca ligue o INMP441 em 5 V.** Ele queima.
@@ -4958,7 +5012,7 @@ index 00000000..c9ffb710
 +| --- | --- |
 +| DIN | GPIO4 (pad P24), com resistor de 330 Ω em série |
 +| GND | GND da fonte da fita, unido ao GND da placa |
-+| 5V | fonte de 5 V **separada** |
++| 5V | fonte de 5 V **separada**, nunca os 12 V da placa |
 +
 +- **A fita nunca pode ser alimentada pelo regulador da placa.** Trinta LEDs em
 +  branco puxam perto de 1,8 A: a placa reinicia ou queima.
@@ -5162,8 +5216,8 @@ index 00000000..c9ffb710
 +   dispositivos da comunidade.
 +2. Em **Dispositivos**, toque em adicionar e escolha o nome que aparece no
 +   painel.
-+3. Quando a placa mostrar "Parear agora?", aperte o botão de falar, ou encoste o
-+   GPIO32 no GND por um instante. É a prova de que quem pareia está junto da
++3. Quando a placa mostrar "Parear agora?", aperte o botão de falar, ou una os
++   dois furos do KEY1 por um instante. É a prova de que quem pareia está junto da
 +   placa, por isso não existe um comando que faça isso pela serial.
 +4. Escolha o Wi-Fi no app. A rede precisa ser de 2,4 GHz.
 +
@@ -5228,14 +5282,14 @@ index 00000000..c9ffb710
 +| Só o display 1 acende | solda do CS do display 2 no P20 |
 +| Chuvisco ou cores erradas | baixe "Display clock" para 20 MHz, encurte os fios |
 +| Vermelho e azul trocados no `>panel.test` | anote e avise: o painel é de outro lote |
-+| "A tensão caiu" | fonte de 5 V, 2 A, cabo curto, fita e amplificador em fonte própria |
++| "A tensão caiu" | fonte de 12 V, 1 A ou mais, cabo curto, fita e amplificador em fonte própria |
 +| A página da configuração não abre | confira se o celular continua na rede `Muse-XXXX`, desligue os dados móveis por um instante e vá a `http://192.168.4.1` |
 +| "A rede de configuração não abriu" | desligue e ligue; se repetir, use a serial e envie o log |
 +| O app encontra a placa, mas recusa o pareamento | token revogado, ou talvez de outra conta: segure o botão 5 segundos na tela "Parear" e cole outro |
 +| O app não encontra a placa | permita dispositivos da comunidade, ligue o Bluetooth, fique a menos de 2 m |
 +| "Sem Wi-Fi" que não passa | rede de 2,4 GHz, senha, distância do roteador |
 +| Hora errada ou `--:--` | espere a conexão, confira o fuso, veja se a rede bloqueia SNTP |
-+| `voice` aparece `false` com microfone ligado | VDD em 3V3, L/R no GND, pinos 18, 19 e 21, religue a placa |
++| `voice` aparece `false` com microfone ligado | VDD em 3V3, L/R no GND, pinos 18, 32 e 21, religue a placa |
 +| Som com estalos | capacitor de 470 µF, fonte separada, GND comum |
 +| "Não atualizou" | o display diz o motivo. Assinatura inválida: a versão foi assinada com outra chave |
 +| `update_problem` em `>update?` | internet, ou o último release não se chama `vX.Y.Z` |
@@ -5681,7 +5735,7 @@ index 00000000..2a9665ec
 +}
 diff --git a/esp32/main/cardis_setup.html b/esp32/main/cardis_setup.html
 new file mode 100644
-index 00000000..922afa19
+index 00000000..b3ce808b
 --- /dev/null
 +++ b/esp32/main/cardis_setup.html
 @@ -0,0 +1,109 @@
@@ -5733,10 +5787,10 @@ index 00000000..922afa19
 +<li>Volte o celular para a sua rede Wi-Fi normal e ligue o Bluetooth.</li>
 +<li>No aplicativo Muse, abra <b>Ajustes</b>, <b>Dispositivos</b>, <b>Modo desenvolvedor</b> e permita dispositivos da comunidade.</li>
 +<li>Toque em <b>+</b> e escolha <b id="gadget"></b>.</li>
-+<li>Quando a placa perguntar, confirme nela pelo botão de falar.</li>
++<li>Quando a placa perguntar, confirme nela pelo botão de falar, o <b>KEY1</b>.</li>
 +<li>Escolha a sua rede Wi-Fi. Ela precisa ser de 2,4 GHz.</li>
 +</ol>
-+<p class="dim">Se o aplicativo recusar o código, segure o botão da placa por 5 segundos na tela Parear para colar outro.</p>
++<p class="dim">Se o aplicativo recusar o código, segure um botão da placa por 5 segundos na tela Parear para colar outro.</p>
 +</section>
 +<noscript><p>Abra http://192.168.4.1 em um navegador com JavaScript.</p></noscript>
 +</main>
@@ -7429,10 +7483,10 @@ index 00000000..f17c33d6
 +    unittest.main()
 diff --git a/esp32/tests/test_ll_cardis_m.py b/esp32/tests/test_ll_cardis_m.py
 new file mode 100644
-index 00000000..e189c785
+index 00000000..c30e4782
 --- /dev/null
 +++ b/esp32/tests/test_ll_cardis_m.py
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,410 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -7552,7 +7606,7 @@ index 00000000..e189c785
 +    s_v = argv + 1;
 +    if (!strcmp(argv[1], "early")) {
 +        s_early = 1;
-+        if (cardis_config()->talk != 32) return 1;
++        if (cardis_config()->talk != 22) return 1;
 +    }
 +    const cardis_config_t *c = cardis_config();
 +    printf("%d %d %d %d %d %d|%d %d %d %d|%d %d %d|%d %d\n", c->cs2, c->strip, c->backlight, c->talk, c->menu, c->mic_ws,
@@ -7679,8 +7733,8 @@ index 00000000..e189c785
 +}
 +
 +DEFAULTS = {
-+    "CS2_GPIO": 13, "BACKLIGHT_GPIO": -1, "TALK_GPIO": 32, "MENU_GPIO": 33, "STRIP": 1, "STRIP_GPIO": 4, "STRIP_LEDS": 30,
-+    "STRIP_MAX_MA": 500, "VOICE": 1, "MIC_BCLK_GPIO": 18, "MIC_WS_GPIO": 19, "MIC_SD_GPIO": 21, "SPK_BCLK_GPIO": 22,
++    "CS2_GPIO": 13, "BACKLIGHT_GPIO": -1, "TALK_GPIO": 22, "MENU_GPIO": 19, "STRIP": 1, "STRIP_GPIO": 4, "STRIP_LEDS": 30,
++    "STRIP_MAX_MA": 500, "VOICE": 1, "MIC_BCLK_GPIO": 18, "MIC_WS_GPIO": 32, "MIC_SD_GPIO": 21, "SPK_BCLK_GPIO": 33,
 +    "SPK_WS_GPIO": 23, "SPK_DIN_GPIO": 25, "AMP_SD_GPIO": -1, "ROTATION_1": 0, "ROTATION_2": 0, "UTC_OFFSET_MIN": -180,
 +    "UPDATE_MODE": 1,
 +}
@@ -7712,7 +7766,7 @@ index 00000000..e189c785
 +
 +    def test_only_free_pins_build_and_each_once(self) -> None:
 +        self.assertEqual(self.cc(PINS, *defines()).returncode, 0)
-+        self.assertEqual(self.cc(PINS, *defines(BACKLIGHT_GPIO=32, TALK_GPIO=5)).returncode, 0)
++        self.assertEqual(self.cc(PINS, *defines(BACKLIGHT_GPIO=32, MIC_WS_GPIO=5)).returncode, 0)
 +        for change, why in (({"CS2_GPIO": 12}, "free pins"), ({"TALK_GPIO": 16}, "free pins"),
 +                            ({"STRIP_GPIO": 6}, "free pins"), ({"MENU_GPIO": 0}, "free pins"),
 +                            ({"BACKLIGHT_GPIO": 32}, "already in use"), ({"AMP_SD_GPIO": 4}, "already in use"),
@@ -7729,23 +7783,30 @@ index 00000000..e189c785
 +        def config(*nvs: str) -> str:
 +            return subprocess.run([str(self.tmp / "out"), *nvs], capture_output=True, text=True, timeout=60,
 +                                  check=True).stdout.strip()
-+        usual = "13 4 -1 32 33 19|0 0 0 0|30 0 500|-180 1"
++        usual = "13 4 -1 22 19 32|0 0 0 0|30 0 500|-180 1"
 +        self.assertEqual(config("none"), usual)
 +        self.assertEqual(config("other=1"), usual)
-+        self.assertEqual(config("early", "talk=5"), "13 4 -1 5 33 19|0 0 0 0|30 0 500|-180 1")   # read once NVS starts
-+        self.assertEqual(config("backlight=32", "talk=5", "mirrored=1", "swap=1", "turn1=2", "turn2=3", "leds=144",
-+                                "order=2", "max_ma=2000", "utc_min=60"), "13 4 32 5 33 19|1 1 2 3|144 2 2000|60 1")
-+        self.assertEqual(config("strip=-1"), "13 -1 -1 32 33 19|0 0 0 0|30 0 500|-180 1")
++        self.assertEqual(config("early", "talk=5"), "13 4 -1 5 19 32|0 0 0 0|30 0 500|-180 1")   # read once NVS starts
++        self.assertEqual(config("backlight=33", "spk_bclk=22", "talk=5", "mirrored=1", "swap=1", "turn1=2", "turn2=3", "leds=144",
++                                "order=2", "max_ma=2000", "utc_min=60"), "13 4 33 5 19 32|1 1 2 3|144 2 2000|60 1")
++        self.assertEqual(config("strip=-1"), "13 -1 -1 22 19 32|0 0 0 0|30 0 500|-180 1")
 +        # Out of range: that one stays. A pin that isn't free, or used twice: all of them do, and nothing else.
 +        self.assertEqual(config("leds=0", "max_ma=99999", "utc_min=5000", "turn1=4", "talk=99", "order=1"),
-+                         "13 4 -1 32 33 19|0 0 0 0|30 1 500|-180 1")
++                         "13 4 -1 22 19 32|0 0 0 0|30 1 500|-180 1")
 +        for pin in ("talk=12", "talk=16", "menu=1", "strip=6", "backlight=32", "mic_ws=13", "cs2=27"):
 +            with self.subTest(pin):
 +                self.assertEqual(config(pin, "menu=5" if pin != "menu=1" else "cs2=13", "leds=60"),
-+                                 "13 4 -1 32 33 19|0 0 0 0|60 0 500|-180 1")
++                                 "13 4 -1 22 19 32|0 0 0 0|60 0 500|-180 1")
 +        # Without voice its pins are the owner's.
-+        self.assertEqual(config("voice=0", "strip=19", "menu=25"), "13 19 -1 32 25 -1|0 0 0 0|30 0 500|-180 1")
-+        self.assertEqual(config("voice=0", "strip=6"), "13 4 -1 32 33 -1|0 0 0 0|30 0 500|-180 1")
++        self.assertEqual(config("voice=0", "strip=19", "menu=25"), "13 19 -1 22 25 -1|0 0 0 0|30 0 500|-180 1")
++        self.assertEqual(config("voice=0", "strip=6"), "13 4 -1 22 19 -1|0 0 0 0|30 0 500|-180 1")
++        # A unit the first installer set up has all of its pins there: the buttons move to KEY1 and KEY2, the rest stays.
++        first = ("cs2=13", "talk=32", "menu=33", "mic_bclk=18", "mic_ws=19", "mic_sd=21", "spk_bclk=22", "spk_ws=23",
++                 "spk_din=25", "amp_sd=-1", "voice=1", "leds=60")
++        self.assertEqual(config(*first), "13 4 -1 22 19 32|0 0 0 0|60 0 500|-180 1")
++        # One with any of them chosen keeps them all.
++        self.assertEqual(config(*(a.replace("talk=32", "talk=5") for a in first)), "13 4 -1 5 33 19|0 0 0 0|60 0 500|-180 1")
++        self.assertEqual(config("voice=0", "talk=32", "menu=33"), "13 4 -1 32 33 -1|0 0 0 0|30 0 500|-180 1")
 +
 +    def run_commands(self, *lines: str) -> list[tuple[object, str]]:
 +        require_cjson(CJSON)
@@ -7989,7 +8050,7 @@ index a835c1fe..59656ead 100755
  [ -n "${paced:-}" ] && esptool="$root/tools/muse/paced_esptool.py"
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/MuseDevilsEye.ino b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/MuseDevilsEye.ino
 new file mode 100644
-index 00000000..736d3d94
+index 00000000..dfedf7da
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/MuseDevilsEye.ino
 @@ -0,0 +1,115 @@
@@ -8031,22 +8092,22 @@ index 00000000..736d3d94
 +const int  GIRO_TELA_2      = 0;
 +const int  LUZ_DE_FUNDO     = -1;     // -1: a luz fica sempre acesa, como sai de fábrica
 +
-+// Botões, cada um entre o pino e o GND
-+const int  BOTAO_FALAR      = 32;
-+const int  BOTAO_MENU       = 33;
++// Botões, cada um entre os dois furos do seu KEY
++const int  BOTAO_FALAR      = 22;     // KEY1
++const int  BOTAO_MENU       = 19;     // KEY2
 +
 +// Fita WS2812B: 5 V vindos da FONTE, nunca do regulador da placa
-+const int  FITA_PINO        = 4;      // -1: sem fita
++const int  FITA_PINO        = 4;      // o pad P24; -1: sem fita
 +const int  FITA_LEDS        = 30;     // de 1 a 300
 +const int  FITA_ORDEM       = 0;      // 0: GRB (a mais comum)  1: RGB  2: BGR
 +const int  FITA_LIMITE_MA   = 500;    // o Muse baixa o brilho para não passar disto
 +
-+// Voz opcional: microfone INMP441 e amplificador MAX98357A
++// Voz opcional: microfone INMP441 e amplificador MAX98357A. Estes pinos só existem nas pernas do ESP32, sem furo na placa.
 +const bool VOZ              = true;   // sem as peças ligadas pode ficar true; false libera os pinos
 +const int  MIC_SCK          = 18;
-+const int  MIC_WS           = 19;
++const int  MIC_WS           = 32;
 +const int  MIC_SD           = 21;
-+const int  SOM_BCLK         = 22;
++const int  SOM_BCLK         = 33;
 +const int  SOM_LRC          = 23;
 +const int  SOM_DIN          = 25;
 +const int  SOM_SD           = -1;     // -1: pino SD do amplificador não ligado ao ESP32
@@ -8789,10 +8850,10 @@ index 00000000..36c73344
 +void telaMostrar(uint16_t cor, int por_cento, const char *cima, const char *meio);
 diff --git a/esp32/tools/muse/devils_eye_arduino/README.md b/esp32/tools/muse/devils_eye_arduino/README.md
 new file mode 100644
-index 00000000..2f814052
+index 00000000..d4e3ec9e
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/README.md
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,163 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -8860,8 +8921,9 @@ index 00000000..2f814052
 +repetido é recusado já na compilação.
 +
 +- **Sem a modificação do CS do display 2:** ponha `TELAS_ESPELHADAS = true`.
-+- **Se o GPIO32 for a luz de fundo da sua placa:** ponha `LUZ_DE_FUNDO = 32` e
-+  `BOTAO_FALAR = 5`.
++- **Botões:** cada um vai entre os dois furos do seu KEY. KEY1 é o de falar e
++  KEY2 o de menu. Para trocar um pelo outro, troque os números 22 e 19. Antes de
++  soldar, faça a conferência do README da placa, seção "Botões".
 +
 +## 4. Gravar
 +
@@ -8889,8 +8951,8 @@ index 00000000..2f814052
 +3. No app Muse, em **Ajustes, Dispositivos, Modo desenvolvedor**, permita
 +   dispositivos da comunidade. Depois toque em adicionar e escolha o nome que
 +   aparece no painel.
-+4. Quando a placa mostrar "Parear agora?", aperte o botão de falar, ou encoste o
-+   GPIO32 no GND por um instante.
++4. Quando a placa mostrar "Parear agora?", aperte o botão de falar, ou una os dois
++   furos do KEY1 por um instante.
 +5. Escolha uma rede Wi-Fi de 2,4 GHz no app.
 +
 +Prefere o cabo? No Monitor Serial, com 115200 e **Nova linha**, mande
@@ -8935,7 +8997,7 @@ index 00000000..2f814052
 +| --- | --- |
 +| "Sketch too big" | Partition Scheme em Custom |
 +| "Failed to connect" ao gravar | confira DTR no GND e RTS no 3V3, e desligue e ligue a placa com eles |
-+| A gravação para no meio | Upload Speed em 115200, cabo curto, fonte de 5 V e 2 A |
++| A gravação para no meio | Upload Speed em 115200, cabo curto, fonte de 12 V de 1 A ou mais |
 +| Nada aparece depois de gravar | os fios de DTR e RTS ainda estão ligados |
 +| Anel vermelho e "ERRO" | o Monitor Serial diz o motivo |
 +| "Não atualizou" | o display diz o motivo, e a versão anterior continua |
