@@ -58,20 +58,21 @@ index ceedfc77..d3b52aa0 100644
          list(APPEND srcs "boards/board_fnk0104b.c")
      elseif(CONFIG_MUSE_BOARD_GUITION_JC3248W535)
 diff --git a/esp32/components/muse/Kconfig b/esp32/components/muse/Kconfig
-index 9679161b..6d1fcdeb 100644
+index 9679161b..ba3df2c3 100644
 --- a/esp32/components/muse/Kconfig
 +++ b/esp32/components/muse/Kconfig
-@@ -307,6 +307,9 @@ menu "Muse"
+@@ -307,6 +307,10 @@ menu "Muse"
          config MUSE_BOARD_M5STACK_CORE2
              bool "M5Stack Core2 v1.0 (ESP32, touch LCD, touch-strip talk)"
              depends on IDF_TARGET_ESP32
 +        config MUSE_BOARD_LL_CARDIS_M
 +            bool "LL-CARDIS-M V1.1, Devil's Eye V6.0 (ESP32, two round GC9A01 LCDs, no touch)"
 +            depends on IDF_TARGET_ESP32
++            select LV_USE_QRCODE
          config MUSE_BOARD_FNK0104B
              bool "Freenove FNK0104B (ESP32-S3, 240x320 touch LCD, ES8311 speaker and mic)"
              depends on IDF_TARGET_ESP32S3
-@@ -468,6 +471,7 @@ menu "Muse"
+@@ -468,6 +472,7 @@ menu "Muse"
          default "m5stack_cores3lite" if MUSE_BOARD_M5STACK_CORES3LITE
          default "m5stack_stackchan" if MUSE_BOARD_M5STACK_STACKCHAN
          default "m5stack_core2" if MUSE_BOARD_M5STACK_CORE2
@@ -79,7 +80,7 @@ index 9679161b..6d1fcdeb 100644
          default "fnk0104b" if MUSE_BOARD_FNK0104B
          default "guition_jc3248w535" if MUSE_BOARD_GUITION_JC3248W535
          default "waveshare_s3_lcd7" if MUSE_BOARD_WAVESHARE_S3_LCD7
-@@ -573,6 +577,230 @@ menu "Muse"
+@@ -573,6 +578,230 @@ menu "Muse"
              the photo isn't kept once it has gone up. Another camera board
              adds its capture to muse_photo_note.c and to this dependency.
  
@@ -312,10 +313,10 @@ index 9679161b..6d1fcdeb 100644
          depends on MUSE_BOARD_M5STACK_STACKCHAN && !MUSE_WASM_APPS
 diff --git a/esp32/components/muse/boards/board_ll_cardis_m.c b/esp32/components/muse/boards/board_ll_cardis_m.c
 new file mode 100644
-index 00000000..967112fc
+index 00000000..5da8c53a
 --- /dev/null
 +++ b/esp32/components/muse/boards/board_ll_cardis_m.c
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,548 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -372,6 +373,7 @@ index 00000000..967112fc
 +#include "freertos/task.h"
 +
 +#include "ll_cardis_m/cardis_audio.h"
++#include "ll_cardis_m/cardis_setup.h"
 +#include "ll_cardis_m/cardis_strip.h"
 +#include "ll_cardis_m/cardis_ui.h"
 +#include "ll_cardis_m/cardis_update_core.h"
@@ -693,24 +695,25 @@ index 00000000..967112fc
 + * A 5 s hold forgets the pairing and Wi-Fi, as on the other boards: the menu
 + * button always, the talk button only while holding it doesn't record a voice
 + * note (no microphone, or not set up yet). Never a press that answers the
-+ * pairing prompt. ">setup.reset" on the console does the same.
++ * pairing prompt. ">setup.reset" on the console does the same. With nothing
++ * left to forget but an SDK token, it asks for another one instead
++ * (cardis_setup.h).
 + */
 +static void watch_reset(bool menu_taken, bool talk_taken)
 +{
 +    static int64_t since;
-+    static bool counts, warned;
++    static bool counts, warned, token;
 +    bool talk = s_talk.pressed && !s_talk.held_at_init, menu = s_menu.pressed && !s_menu.held_at_init;
 +    int64_t now = esp_timer_get_time();
 +    if (!talk && !menu) {
-+        if (warned) {
-+            muse_state_set_caption("%s", "");   /* let go early */
-+        }
++        cardis_ui_hold(NULL);
 +        since = 0;
 +        warned = false;
 +        return;
 +    }
 +    if (!since) {
 +        since = now;
++        token = cardis_setup_can_change();
 +        counts = muse_link_state() != MUSE_LINK_CONFIRM &&
 +                 ((menu && !menu_taken) || (talk && !talk_taken && (!s_voice || !muse_link_token_stored())));
 +    }
@@ -718,12 +721,19 @@ index 00000000..967112fc
 +    if (counts && !warned && held_ms >= RESET_WARN_MS) {
 +        warned = true;
 +        muse_state_poke();
-+        (void)muse_state_set_caption_owned(
-+            "%s", SAY("Hold 5 s: forget the pairing and Wi-Fi", "Segure 5 s: apaga pareamento e Wi-Fi"));
++        cardis_ui_hold(token ? SAY("Hold 5 s to change the Muse token", "Segure 5 s para trocar o código do Muse")
++                             : SAY("Hold 5 s to forget the pairing and Wi-Fi",
++                                   "Segure 5 s para apagar o pareamento e o Wi-Fi"));
 +    }
 +    if (counts && held_ms >= RESET_HOLD_MS) {
 +        counts = warned = false;
-+        (void)muse_state_set_caption_owned("%s", SAY("Resetting...", "Apagando..."));
++        if (token) {
++            cardis_ui_hold(SAY("One moment...", "Um momento..."));
++            ESP_LOGI(TAG, "button held 5 s: asking for another SDK token");
++            (void)cardis_setup_open();
++            return;
++        }
++        cardis_ui_hold(SAY("Resetting...", "Apagando..."));
 +        ESP_LOGW(TAG, "button held 5 s: forgetting the pairing and Wi-Fi");
 +        muse_link_reset_setup();
 +    }
@@ -733,11 +743,21 @@ index 00000000..967112fc
 +{
 +    static bool options;   /* this press of the menu button is a question's */
 +    static bool install, later;   /* this press answers an update's offer */
++    static bool next, leave;      /* this one is the first setup's */
 +    static int64_t down_at;
 +    unsigned said = muse_gpio_button_poll(&s_talk);
 +    unsigned ev = muse_gpio_button_poll(&s_menu);
++    bool can_leave, setup = cardis_ui_setup_up(&can_leave);
 +    if (said & MUSE_BTN_TALK_PRESS) {
-+        install = cardis_ui_offer_up();
++        next = setup;
++        install = !next && cardis_ui_offer_up();
++    }
++    if (next) {
++        if (said & MUSE_BTN_TALK_RELEASE) {
++            cardis_ui_setup_next();
++            next = false;
++        }
++        said = 0;
 +    }
 +    if (install) {
 +        if (said & MUSE_BTN_TALK_RELEASE) {
@@ -748,9 +768,17 @@ index 00000000..967112fc
 +    }
 +    unsigned talk = muse_input_press_seen_for(said);
 +    if (ev & MUSE_BTN_TALK_PRESS) {
-+        options = cardis_ui_options_up();
-+        later = !options && cardis_ui_offer_up();
++        leave = setup && can_leave;
++        options = !leave && cardis_ui_options_up();
++        later = !leave && !options && cardis_ui_offer_up();
 +        down_at = esp_timer_get_time();
++    }
++    if (leave) {
++        if (ev & MUSE_BTN_TALK_RELEASE) {
++            cardis_setup_leave();
++            leave = false;
++        }
++        ev = 0;
 +    }
 +    if (later) {
 +        if (ev & MUSE_BTN_TALK_RELEASE) {
@@ -771,7 +799,7 @@ index 00000000..967112fc
 +        ev = 0;
 +    }
 +    unsigned menu = muse_input_press_seen_for(ev << 2);
-+    watch_reset(options || later, install);
++    watch_reset(options || later || setup, install || setup);
 +    return talk | menu;
 +}
 +
@@ -1173,10 +1201,10 @@ index 00000000..3ed079ac
 +#define CARDIS_DMA_FRAMES 160
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c b/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c
 new file mode 100644
-index 00000000..3c322118
+index 00000000..21dfaa4f
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,443 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -1210,6 +1238,7 @@ index 00000000..3c322118
 +#include "esp_timer.h"
 +#include "sdkconfig.h"
 +
++#include "cardis_setup.h"
 +#include "cardis_strip.h"
 +#include "cardis_ui.h"
 +#include "cardis_update.h"
@@ -1575,6 +1604,11 @@ index 00000000..3c322118
 +            cJSON_AddStringToObject(payload, "version", u.running);
 +            add_update(payload);
 +        }
++    } else if (!strcmp(line, "setup.token")) {
++        word = "setup.token";
++        cJSON *payload;
++        result = cardis_setup_open() ? done(&payload)
++                                     : failed("unavailable", "only for a gadget that isn't paired and has an SDK token");
 +    } else if (!strcmp(line, "panel.mirrored=on") || !strcmp(line, "panel.mirrored=off")) {
 +        word = "panel.mirrored";
 +        cJSON *payload;
@@ -1822,6 +1856,81 @@ index 00000000..df90a9b0
 +    nvs_close(h);
 +    return ok;
 +}
+diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_setup.h b/esp32/components/muse/boards/ll_cardis_m/cardis_setup.h
+new file mode 100644
+index 00000000..1d436ee7
+--- /dev/null
++++ b/esp32/components/muse/boards/ll_cardis_m/cardis_setup.h
+@@ -0,0 +1,69 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <stdbool.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/*
++ * The LL-CARDIS-M's first setup, with a phone and no computer: a gadget
++ * without an SDK token can't be paired, so instead of offering that it opens a
++ * Wi-Fi network of its own, whose name and password are only on its screen
++ * (cardis_ui.c draws them as a QR code), and serves one page that takes the
++ * token. It restarts with it, ready to pair. Implemented in main/cardis_setup.c.
++ *
++ * The token stays out of anybody's reach who can't see the screen, and nobody
++ * changes one that is there this way: that takes somebody at the gadget
++ * (cardis_setup_open()).
++ */
++
++typedef enum {
++    CARDIS_SETUP_OFF,
++    CARDIS_SETUP_STARTING,
++    CARDIS_SETUP_WAITING,   /* the network is up */
++    CARDIS_SETUP_PHONE,     /* a phone is on it */
++    CARDIS_SETUP_SAVED,     /* a token came in: about to restart */
++    CARDIS_SETUP_FAILED,    /* no network could be opened */
++} cardis_setup_phase_t;
++
++#define CARDIS_SETUP_URL "https://gadgets.muse.ai/settings/sdk-tokens"
++#define CARDIS_SETUP_PAGE "192.168.4.1"
++
++typedef struct {
++    cardis_setup_phase_t phase;
++    bool change;            /* the gadget has a token: this is for another one, and can be left */
++    char ssid[16], key[12]; /* the network, from CARDIS_SETUP_WAITING on */
++} cardis_setup_view_t;
++
++/* From any task. */
++void cardis_setup_view(cardis_setup_view_t *out);
++/* A token is there and the gadget isn't paired: another one can be asked for. */
++bool cardis_setup_can_change(void);
++/* Restarts into the setup, for another token; false: cardis_setup_can_change() says no. */
++bool cardis_setup_open(void);
++/* Leaves a setup that is for another token: the one there stays. */
++void cardis_setup_leave(void);
++
++/* main/app.c, once the Wi-Fi driver runs: returns at once unless this start is for the setup, and then never. */
++void cardis_setup_boot(void);
++
++#ifdef __cplusplus
++}
++#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_strip.c b/esp32/components/muse/boards/ll_cardis_m/cardis_strip.c
 new file mode 100644
 index 00000000..df1b2700
@@ -2192,10 +2301,10 @@ index 00000000..e4c67eb9
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
 new file mode 100644
-index 00000000..a6434614
+index 00000000..d282464c
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
-@@ -0,0 +1,1184 @@
+@@ -0,0 +1,1310 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2228,6 +2337,7 @@ index 00000000..a6434614
 +#include "freertos/FreeRTOS.h"
 +#include "freertos/semphr.h"
 +
++#include "cardis_setup.h"
 +#include "cardis_update.h"
 +#include "ll_cardis_m.h"
 +#define MUSE_PIXEL_OPTIONAL_CELLS
@@ -2259,6 +2369,7 @@ index 00000000..a6434614
 +#define PAGE_W 180
 +#define PAGE_TOP 57
 +#define PAGE_H 140
++#define QR_W 148               /* 5 px a module for a network, 4 for the longer link; the round page is its quiet zone */
 +#define LINE_SPACE 2
 +#define RING_W 5
 +#define RING_RANGE 360
@@ -2292,11 +2403,12 @@ index 00000000..a6434614
 +    const char *body;
 +    body_t kind;
 +    const char *sub;      /* under the big text or the body, dim */
++    const char *qr;       /* a QR code, black on a white page, between the title and the sub */
 +    bool colours;         /* red, green and blue, for the test */
 +} page_t;
 +
 +typedef struct {
-+    lv_obj_t *box, *title, *big, *view, *body, *sub, *rgb;
++    lv_obj_t *box, *title, *big, *view, *body, *sub, *rgb, *qr;
 +    bool up;
 +    uint32_t shown;       /* a hash of what it shows, so an unchanged page draws nothing */
 +} sheet_t;
@@ -2353,6 +2465,11 @@ index 00000000..a6434614
 +static volatile bool s_options_up;
 +static volatile int s_option_step;    /* the menu button's: moves, or an answer */
 +static volatile bool s_option_answer;
++
++static const char *volatile s_hold;   /* what a button held on does */
++
++static cardis_setup_view_t s_setup;
++static volatile bool s_setup_next;    /* the talk button's */
 +
 +static cardis_update_status_t s_update;
 +static volatile bool s_offer_up;
@@ -2434,6 +2551,15 @@ index 00000000..a6434614
 +    muse_link_state_t link = muse_link_state();
 +    muse_mode_t mode = muse_state_mode(NULL);
 +    state_t s = { .rgb = muse_pixel_accent(mode) };
++    if (s_setup.phase != CARDIS_SETUP_OFF) {
++        s.word = s_setup.phase == CARDIS_SETUP_SAVED    ? T("Done", "Pronto")
++                 : s_setup.phase == CARDIS_SETUP_FAILED ? T("Error", "Erro")
++                                                        : T("Setup", "Configurar");
++        s.rgb = s_setup.phase == CARDIS_SETUP_SAVED ? COLOR_GOOD : s_setup.phase == CARDIS_SETUP_FAILED ? COLOR_BAD : s.rgb;
++        s.full = s_setup.phase == CARDIS_SETUP_SAVED;
++        s.spin = s_setup.phase == CARDIS_SETUP_STARTING || s_setup.phase == CARDIS_SETUP_PHONE;
++        return s;
++    }
 +    if (ota_owner() != 0 || s_update.phase == CU_INSTALLING) {
 +        s.word = T("Updating", "Atualizando");
 +        s.rgb = COLOR_FAIR;
@@ -2701,12 +2827,27 @@ index 00000000..a6434614
 +static void sheet_show(sheet_t *s, const page_t *p)
 +{
 +    uint32_t h = hash(hash(hash(hash(2166136261u ^ p->accent ^ (uint32_t)p->kind, p->title), p->big), p->body), p->sub);
++    h = hash(h, p->qr);
 +    if (s->up && h == s->shown) {
 +        return;
 +    }
 +    s->up = true;
 +    s->shown = h;
 +    lv_obj_set_flag(s->rgb, LV_OBJ_FLAG_HIDDEN, !p->colours);
++    if (p->qr && !s->qr) {
++        s->qr = lv_qrcode_create(s->box);
++        lv_qrcode_set_size(s->qr, QR_W);
++        lv_obj_center(s->qr);
++    }
++    if (s->qr) {
++        lv_obj_set_flag(s->qr, LV_OBJ_FLAG_HIDDEN, !p->qr);
++        if (p->qr && lv_qrcode_update(s->qr, p->qr, strlen(p->qr)) != LV_RESULT_OK) {
++            ESP_LOGE(TAG, "no memory for the QR code");
++        }
++    }
++    lv_obj_set_style_bg_color(s->box, p->qr ? lv_color_white() : lv_color_black(), 0);
++    lv_obj_set_style_text_color(s->sub, lv_color_hex(p->qr ? 0 : COLOR_DIM), 0);
++    lv_obj_set_y(s->title, p->qr ? 21 : 32);
 +    say(s->title, p->title ? p->title : "");
 +    lv_obj_set_style_text_color(s->title, lv_color_hex(p->accent), 0);
 +    say(s->big, p->big ? p->big : "");
@@ -2714,7 +2855,7 @@ index 00000000..a6434614
 +    if (p->sub) {
 +        lv_point_t size;
 +        lv_text_get_size(&size, p->sub, lv_obj_get_style_text_font(s->sub, 0), 0, LINE_SPACE, PAGE_W, LV_TEXT_FLAG_NONE);
-+        int y = p->big ? 124 : bottom - size.y;
++        int y = p->big ? 124 : p->qr ? 201 : bottom - size.y;
 +        lv_obj_align(s->sub, LV_ALIGN_TOP_MID, 0, y);
 +        bottom = p->colours ? 146 : y - 4;
 +    }
@@ -2812,6 +2953,65 @@ index 00000000..a6434614
 +    return b.name;
 +}
 +
++/* The first setup (cardis_setup.h), in two steps the phone does one after the other: the link where the token comes
++ * from, on the phone's own internet, and the gadget's network, which has none, where the page takes it. Nobody has to
++ * press anything: the two codes take turns, and the network in words after them. */
++static void setup_page(uint32_t now, page_t *p)
++{
++    enum { LINK, NETWORK, WORDS, STEPS };
++    static const uint16_t TURN_MS[STEPS] = { 14000, 14000, 9000 };
++    static uint32_t since;
++    static int step;
++    static bool chosen;
++    p->body = s_body;
++    switch (s_setup.phase) {
++    case CARDIS_SETUP_PHONE:
++        snprintf(s_body, sizeof(s_body), "%s", T("Phone connected. If the page doesn't open by itself, go to",
++                                                 "Celular conectado. Se a página não abrir sozinha, acesse"));
++        p->sub = "http://" CARDIS_SETUP_PAGE;
++        since = now;
++        step = LINK;   /* where to go on if it leaves again: it came without a token */
++        return;
++    case CARDIS_SETUP_SAVED:
++        snprintf(s_body, sizeof(s_body), "%s", T("The token is in. Restarting to pair with the Muse app.",
++                                                 "Código guardado. Reiniciando para parear com o app Muse."));
++        return;
++    case CARDIS_SETUP_FAILED:
++        snprintf(s_body, sizeof(s_body), "%s", T("The setup's Wi-Fi didn't start. Unplug it and plug it back in.",
++                                                 "A rede de configuração não abriu. Desligue e ligue de novo."));
++        return;
++    case CARDIS_SETUP_WAITING:
++        break;
++    default:
++        snprintf(s_body, sizeof(s_body), "%s", T("Getting ready", "Preparando"));
++        since = now;
++        return;
++    }
++    if (s_setup_next || now - since >= (chosen ? 60000 : TURN_MS[step])) {
++        chosen = s_setup_next;
++        s_setup_next = false;
++        step = (step + 1) % STEPS;
++        since = now;
++    }
++    p->title = step == LINK ? T("Step 1 of 2", "Passo 1 de 2") : T("Step 2 of 2", "Passo 2 de 2");
++    if (step == WORDS) {
++        p->kind = BODY_LINES;
++        snprintf(s_body, sizeof(s_body), T("Wi-Fi\n%s\npassword\n%s", "Wi-Fi\n%s\nsenha\n%s"), s_setup.ssid, s_setup.key);
++        p->sub = s_setup.change ? T("menu button: cancel", "botão menu: cancelar") : "http://" CARDIS_SETUP_PAGE;
++        return;
++    }
++    p->body = NULL;
++    p->accent = 0;
++    p->qr = s_body;
++    if (step == LINK) {
++        strlcpy(s_body, CARDIS_SETUP_URL, sizeof(s_body));
++        p->sub = T("Get the token", "Pegue o código");
++    } else {
++        snprintf(s_body, sizeof(s_body), "WIFI:T:WPA;S:%s;P:%s;;", s_setup.ssid, s_setup.key);
++        p->sub = T("Join this Wi-Fi", "Entre na rede");
++    }
++}
++
 +/* An update: installing, how the last one ended, one to install, or the look for one somebody asked for. */
 +static bool update_page(uint32_t now, page_t *p)
 +{
@@ -2877,6 +3077,13 @@ index 00000000..a6434614
 +        return update_page(now, p);
 +    }
 +    p->body = s_body;
++    const char *hold = s_hold;
++    if (here && hold) {
++        p->title = T("Button", "Botão");
++        p->accent = COLOR_FAIR;
++        p->body = hold;
++        return true;
++    }
 +    if (running(&s_test_span, now)) {
 +        p->title = screen == CARDIS_PANEL ? "Display 2" : "Display 1";
 +        p->colours = true;
@@ -2884,6 +3091,12 @@ index 00000000..a6434614
 +        snprintf(s_body, sizeof(s_body), LV_SYMBOL_UP "\n%s",
 +                 !s_panel_on ? T("MIRRORED", "ESPELHADO") : screen == CARDIS_PANEL ? T("PANEL", "PAINEL") : "MUSE");
 +        return true;
++    }
++    if (s_setup.phase != CARDIS_SETUP_OFF) {
++        if (here) {
++            setup_page(now, p);
++        }
++        return here;
 +    }
 +    if (link == MUSE_LINK_CONFIRM) {
 +        if (screen == CARDIS_MAIN) {
@@ -3016,13 +3229,14 @@ index 00000000..a6434614
 +{
 +    static uint32_t wifi_rgb, ring_rgb;
 +    static int angle = -1, value = -1;
-+    bool on = s_wifi.state == MUSE_WIFI_CONNECTED;
++    bool on = s_wifi.state == MUSE_WIFI_CONNECTED, bare = s_setup.phase != CARDIS_SETUP_OFF;
 +    uint32_t rgb = !on ? COLOR_DIM : s_wifi.rssi >= -62 ? COLOR_GOOD : s_wifi.rssi >= -74 ? COLOR_FAIR : COLOR_BAD;
 +    if (rgb != wifi_rgb) {
 +        wifi_rgb = rgb;
 +        lv_obj_set_style_text_color(s_wifi_lbl, lv_color_hex(rgb), 0);
 +    }
-+    say(s_wifi_lbl, on ? LV_SYMBOL_WIFI : LV_SYMBOL_CLOSE);
++    say(s_wifi_lbl, bare ? "" : on ? LV_SYMBOL_WIFI : LV_SYMBOL_CLOSE);
++    lv_obj_set_flag(s_ring, LV_OBJ_FLAG_HIDDEN, p->qr != NULL);
 +    char head[24] = "";
 +    struct tm t;
 +    bool clock_shown = p->big && strchr(p->big, ':') && muse_state_mode(NULL) == MUSE_MODE_IDLE;
@@ -3110,6 +3324,7 @@ index 00000000..a6434614
 +        return;
 +    }
 +    s_slow_at = now;
++    cardis_setup_view(&s_setup);
 +    muse_wifi_status(&s_wifi);
 +    muse_link_state_t link = muse_link_state();
 +    if (link == MUSE_LINK_ONLINE && s_wifi.state == MUSE_WIFI_CONNECTED) {
@@ -3217,12 +3432,14 @@ index 00000000..a6434614
 +    char on_show[16];
 +    muse_ui_page_name(on_show, sizeof(on_show));
 +    page_t p = { .title = st.word, .accent = st.rgb };
-+    if ((muse_state_mode(NULL) == MUSE_MODE_IDLE || s_update.phase == CU_INSTALLING) && !muse_ui_card_shown() && !muse_menu_is_open() &&
-+        !strcmp(on_show, "face") && asked_page(CARDIS_MAIN, now, &p)) {
++    bool hold = s_hold && !s_panel_on;   /* the button held opened the menu: over that too */
++    if ((hold || ((muse_state_mode(NULL) == MUSE_MODE_IDLE || s_update.phase == CU_INSTALLING) &&
++                  !muse_ui_card_shown() && !muse_menu_is_open() && !strcmp(on_show, "face"))) &&
++        asked_page(CARDIS_MAIN, now, &p)) {
 +        if (!s_over.box) {
 +            sheet_build(&s_over, lv_display_get_layer_top(s_main_disp));
-+            lv_obj_move_to_index(s_over.box, 0);   /* under every overlay of Muse's */
 +        }
++        lv_obj_move_to_index(s_over.box, hold ? -1 : 0);   /* else under every overlay of Muse's */
 +        sheet_show(&s_over, &p);
 +    } else {
 +        sheet_hide(&s_over);
@@ -3366,6 +3583,24 @@ index 00000000..a6434614
 +    cardis_update_check();
 +}
 +
++void cardis_ui_hold(const char *does)
++{
++    s_hold = does;
++}
++
++bool cardis_ui_setup_up(bool *can_leave)
++{
++    cardis_setup_view_t v;
++    cardis_setup_view(&v);
++    *can_leave = v.change;
++    return v.phase != CARDIS_SETUP_OFF;
++}
++
++void cardis_ui_setup_next(void)
++{
++    s_setup_next = true;
++}
++
 +bool cardis_ui_options_up(void)
 +{
 +    return s_options_up;
@@ -3382,10 +3617,10 @@ index 00000000..a6434614
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_ui.h b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.h
 new file mode 100644
-index 00000000..9e747e87
+index 00000000..8605300a
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.h
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,92 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -3452,6 +3687,9 @@ index 00000000..9e747e87
 +/* A test picture for seconds: which display is which, which way up, and whether red is red. */
 +void cardis_ui_test(int seconds);
 +
++/* What holding the button on for 5 s does, while somebody holds it: a literal; NULL: let go. */
++void cardis_ui_hold(const char *does);
++
 +/* A question's options are up: the menu button moves through them and answers. */
 +bool cardis_ui_options_up(void);
 +void cardis_ui_options_next(void);
@@ -3463,6 +3701,11 @@ index 00000000..9e747e87
 +void cardis_ui_offer_answer(bool install);
 +/* Says on the screen how the last look for an update went, once it's done. */
 +void cardis_ui_update_ask(void);
++
++/* The first setup is on (cardis_setup.h), whose two QR codes take turns: a press of the talk button goes on to the next
++ * and stays there a while, one of the menu button leaves a setup that can be left. */
++bool cardis_ui_setup_up(bool *can_leave);
++void cardis_ui_setup_next(void);
 +
 +/* The gadget's status as text lines, in the screen's language. */
 +void cardis_ui_status_text(char *out, size_t cap);
@@ -4449,10 +4692,10 @@ index 00000000..196d0920
 +- Commands work only while it's connected.
 diff --git a/esp32/devices/ll-cardis-m.md b/esp32/devices/ll-cardis-m.md
 new file mode 100644
-index 00000000..e602553a
+index 00000000..c9ffb710
 --- /dev/null
 +++ b/esp32/devices/ll-cardis-m.md
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,548 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -4472,8 +4715,8 @@ index 00000000..e602553a
 +# LL-CARDIS-M V1.1 (Devil's Eye V6.0)
 +
 +**Experimental.** O porte compila, roda no emulador de ESP32 da Espressif (sem
-+rádio) e teve as telas conferidas no simulador do SDK. Ele ainda não foi
-+executado na placa real.
++rádio) e teve as telas conferidas no simulador do SDK. O autor do porte ainda
++não o testou na placa real.
 +
 +A placa é vendida como enfeite de "olho" com dois displays redondos. Com este
 +porte ela vira um gadget do Muse:
@@ -4483,6 +4726,9 @@ index 00000000..e602553a
 +- **Display 2, painel:** hora, Wi-Fi e sinal, o que o Muse está fazendo, o texto
 +  da resposta, as opções de uma pergunta, os comandos em execução e a versão.
 +  Um anel na borda mostra o progresso.
++
++Na primeira vez, o display 2 guia a configuração com dois QR codes, e tudo se faz
++pelo celular.
 +
 +Microfone, alto-falante, botões e fita de LED são opcionais. Sem eles o gadget
 +liga e funciona normalmente, sem voz.
@@ -4672,7 +4918,8 @@ index 00000000..e602553a
 +
 +**Segurar 5 segundos apaga pareamento e Wi-Fi.** Vale sempre para o botão de
 +menu. Para o botão de falar vale só enquanto não houver voz ou pareamento, porque
-+com voz segurar esse botão grava.
++com voz segurar esse botão grava. Sem pareamento, os mesmos 5 segundos abrem o
++assistente para trocar o token.
 +
 +Sem botões, encoste um fio do GPIO32 ao GND por um instante: é o mesmo que
 +apertar.
@@ -4767,6 +5014,9 @@ index 00000000..e602553a
 +caminho longo, mova para algo curto, como `C:\muse`.
 +
 +### Token pela serial, sem gravar na imagem
++
++O caminho mais simples é o celular ([Primeira configuração](#primeira-configuração-pelo-celular)).
++Este serve para quem já está com o adaptador ligado.
 +
 +Compile sem o arquivo do token, grave, abra o console e mande `>sdk_token=`
 +seguido do token. A placa guarda na memória dela e reinicia. Assim a imagem não
@@ -4871,6 +5121,41 @@ index 00000000..e602553a
 +- Pareamento, Wi-Fi, token e ajustes continuam. O bootloader e a tabela de
 +  partições não mudam pela internet: isso é só pelo cabo.
 +
++## Primeira configuração pelo celular
++
++O Muse só aceita a placa com um token do SDK, um código que começa com `mgst_`.
++Sem ele, a placa abre um assistente: o avatar fica no display 1 e o display 2
++alterna dois QR codes.
++
++1. **Passo 1 de 2, "Pegue o código".** Aponte a câmera do celular, ainda na sua
++   internet normal. Abre `gadgets.muse.ai/settings/sdk-tokens`. Entre com a mesma
++   conta do app Muse, leia e aceite os termos, toque em **Generate token** e em
++   **Copy**.
++2. **Passo 2 de 2, "Entre na rede".** Aponte a câmera de novo. O celular entra no
++   Wi-Fi da própria placa e uma página em português abre sozinha. Cole o código e
++   toque em **Enviar para a placa**. Se a página não abrir, vá a
++   `http://192.168.4.1`.
++3. O display mostra "Pronto", a placa reinicia e passa para a tela de parear.
++
++Os QR codes se alternam sozinhos. Um toque no botão de falar passa para o
++próximo e o segura por um minuto. Depois deles aparecem o nome e a senha da rede,
++para digitar.
++
++**Trocar o código**, por exemplo depois de revogar o antigo: na tela "Parear",
++segure qualquer um dos botões por 5 segundos. Se a placa ainda estiver pareada,
++os primeiros 5 segundos apagam o pareamento, e outros 5, depois do reinício,
++abrem o assistente. O código antigo só sai quando o novo chega. Para desistir,
++toque no botão de menu, ou espere 10 minutos.
++
++**Segurança.** A rede tem senha sorteada a cada vez, que só aparece no display, e
++aceita um aparelho. Ela não tem internet e existe só durante a configuração. A
++página confere o formato do código, mas só o Muse sabe se ele vale. Com um código
++já guardado, só alguém junto da placa abre o assistente. Nem a senha nem o código
++vão para o log.
++
++Usar um token tem regras: leia os termos que o site mostra antes de aceitar,
++principalmente se for dar ou vender placas a outras pessoas.
++
 +## Parear
 +
 +1. No app Muse, abra **Ajustes, Dispositivos, Modo desenvolvedor** e permita
@@ -4885,7 +5170,7 @@ index 00000000..e602553a
 +Depois disso a placa reconecta sozinha ao Wi-Fi e ao Muse.
 +
 +Para parear de novo, segure o botão de menu por 5 segundos ou mande
-+`>setup.reset` pela serial.
++`>setup.reset` pela serial. O token fica.
 +
 +## Comandos
 +
@@ -4922,6 +5207,7 @@ index 00000000..e602553a
 +| `>update.check` | procura uma versão mais nova agora |
 +| `>update.install` | instala a versão encontrada |
 +| `>setup.reset` | apaga pareamento e Wi-Fi |
++| `>setup.token` | sem pareamento: abre o assistente para trocar o token |
 +
 +## Limitações
 +
@@ -4943,6 +5229,9 @@ index 00000000..e602553a
 +| Chuvisco ou cores erradas | baixe "Display clock" para 20 MHz, encurte os fios |
 +| Vermelho e azul trocados no `>panel.test` | anote e avise: o painel é de outro lote |
 +| "A tensão caiu" | fonte de 5 V, 2 A, cabo curto, fita e amplificador em fonte própria |
++| A página da configuração não abre | confira se o celular continua na rede `Muse-XXXX`, desligue os dados móveis por um instante e vá a `http://192.168.4.1` |
++| "A rede de configuração não abriu" | desligue e ligue; se repetir, use a serial e envie o log |
++| O app encontra a placa, mas recusa o pareamento | token revogado, ou talvez de outra conta: segure o botão 5 segundos na tela "Parear" e cole outro |
 +| O app não encontra a placa | permita dispositivos da comunidade, ligue o Bluetooth, fique a menos de 2 m |
 +| "Sem Wi-Fi" que não passa | rede de 2,4 GHz, senha, distância do roteador |
 +| Hora errada ou `--:--` | espere a conexão, confira o fuso, veja se a rede bloqueia SNTP |
@@ -5072,7 +5361,7 @@ index 00000000..c4cf7f20
 +CONFIG_PARTITION_TABLE_OFFSET=0x8000
 +CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="tools/muse/devils_eye_arduino/MuseDevilsEye/partitions.csv"
 diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
-index 9195749a..6204a2af 100644
+index 9195749a..9b170d23 100644
 --- a/esp32/main/CMakeLists.txt
 +++ b/esp32/main/CMakeLists.txt
 @@ -120,6 +120,9 @@ set(GADGET_REQUIRES
@@ -5080,26 +5369,39 @@ index 9195749a..6204a2af 100644
  )
  
 +if(CONFIG_MUSE_BOARD_LL_CARDIS_M)
-+    list(APPEND GADGET_SRCS "cardis_update.c")
++    list(APPEND GADGET_SRCS "cardis_update.c" "cardis_setup.c" "portal_wire.c" "portal_server.c")
 +endif()
  if(CONFIG_MUSE_AVATAR_SYNC)
      list(APPEND GADGET_SRCS "avatar_sync.c")
  endif()
+@@ -252,6 +255,9 @@ if(CONFIG_MUSE_WIFI_PORTAL)
+     target_sources(${COMPONENT_LIB} PRIVATE "wifi_portal.c" "portal_wire.c" "portal_server.c")
+     target_add_binary_data(${COMPONENT_LIB} "wifi_portal.html" TEXT)
+ endif()
++if(CONFIG_MUSE_BOARD_LL_CARDIS_M)
++    target_add_binary_data(${COMPONENT_LIB} "cardis_setup.html" TEXT)
++endif()
+ 
+ # Apply only to main; the selected component exports the include directories.
+ if(control_component)
 diff --git a/esp32/main/app.c b/esp32/main/app.c
-index 5afe283f..30530702 100644
+index 5afe283f..3f6629a7 100644
 --- a/esp32/main/app.c
 +++ b/esp32/main/app.c
-@@ -142,6 +142,9 @@
+@@ -142,6 +142,12 @@
  #if CONFIG_MUSE_STACKCHAN_COMMANDS
  #include "boards/stackchan_commands.h"
  #endif
++#if CONFIG_MUSE_BOARD_LL_CARDIS_M
++#include "boards/ll_cardis_m/cardis_setup.h"
++#endif
 +#if CONFIG_MUSE_LL_CARDIS_M_COMMANDS
 +#include "boards/ll_cardis_m/ll_cardis_m.h"
 +#endif
  #include "setup_boot.h"
  #if CONFIG_MUSE_ENABLED
  #include "muse_glue.h"
-@@ -5372,6 +5375,12 @@ static cJSON *on_ws_command(
+@@ -5372,6 +5378,12 @@ static cJSON *on_ws_command(
          return async;
      }
  #endif
@@ -5112,6 +5414,386 @@ index 5afe283f..30530702 100644
  #if CONFIG_MUSE_STACKCHAN_COMMANDS
      if (strncmp(command, "stackchan.", 10) == 0) {
          cJSON *result = stackchan_command(command, params);
+@@ -7463,6 +7475,11 @@ void app_run(void) {
+     // session, BLE or the tunnel take any memory. Does not return.
+     if (ota_boot_requested()) ota_boot_run(join_wifi_for_ota_boot);
+ #endif
++#if CONFIG_MUSE_BOARD_LL_CARDIS_M
++    // Without an SDK token nothing below is of use: a phone brings it one, and
++    // the board restarts. Returns at once on any other start.
++    cardis_setup_boot();
++#endif
+ 
+     noise_ctrl_init(identity_node_id(), identity_ble_name(), on_ws_control_status);
+     noise_ctrl_set_command_cb(on_ws_command);
+diff --git a/esp32/main/cardis_setup.c b/esp32/main/cardis_setup.c
+new file mode 100644
+index 00000000..2a9665ec
+--- /dev/null
++++ b/esp32/main/cardis_setup.c
+@@ -0,0 +1,247 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++/*
++ * The LL-CARDIS-M takes its SDK token from a phone (cardis_setup.h).
++ *
++ * The page and its rules are the Wi-Fi portal's (portal_server.c,
++ * portal_wire.c, docs/wifi-portal.md): only the page this gadget served may
++ * send anything, with a word that changes each time, and nothing is logged. Its
++ * form has two fields; here the first says "token" and the second is it. The
++ * portal's list of networks is this gadget's state, for the page to follow.
++ *
++ * It has a start of its own, before Bluetooth and the session: without a token
++ * neither is of use, and the access point gets the radio and the RAM.
++ */
++#include "boards/ll_cardis_m/cardis_setup.h"
++
++#include <stdatomic.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "config_store.h"
++#include "esp_attr.h"
++#include "esp_heap_caps.h"
++#include "esp_log.h"
++#include "esp_netif.h"
++#include "esp_timer.h"
++#include "esp_wifi.h"
++#include "esp_wifi_default.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
++#include "identity.h"
++#include "led_status.h"
++#include "mbedtls/platform_util.h"
++#include "muse_restart.h"
++#include "portal_server.h"
++#include "secure_random.h"
++
++static const char *TAG = "link.setup";
++
++extern const char page[] asm("_binary_cardis_setup_html_start");
++
++#define FIELD "token"
++#define ASKED 0x534B4F54u                       /* s_asked: this start is for another token */
++#define CHANGE_US (10 * 60 * 1000000LL)        /* another token: this long, then the gadget goes on with its own */
++#define FAREWELL_US (6 * 1000000LL)            /* a token came in: the page has this long to hear of it */
++
++typedef struct {
++    portal_server_t server;
++    portal_join_t form;
++    wifi_config_t ap;
++    char ticket[25], state[160];
++} session_t;
++
++static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
++static cardis_setup_view_t s_view;
++static atomic_bool s_leave;
++static RTC_NOINIT_ATTR uint32_t s_asked;        /* survives the restart, not a power cut */
++
++void cardis_setup_view(cardis_setup_view_t *out)
++{
++    portENTER_CRITICAL(&s_mux);
++    *out = s_view;
++    portEXIT_CRITICAL(&s_mux);
++}
++
++static void enter(cardis_setup_phase_t phase)
++{
++    portENTER_CRITICAL(&s_mux);
++    s_view.phase = phase;
++    portEXIT_CRITICAL(&s_mux);
++}
++
++/* ---- another token --------------------------------------------------------- */
++
++bool cardis_setup_can_change(void)
++{
++    return identity_sdk_token() && !config_is_provisioned();
++}
++
++bool cardis_setup_open(void)
++{
++    if (!cardis_setup_can_change()) {
++        return false;
++    }
++    s_asked = ASKED;
++    muse_restart_soon_after(MUSE_RESTART_SETUP, 500);   /* the screen and the console say so first */
++    return true;
++}
++
++void cardis_setup_leave(void)
++{
++    atomic_store(&s_leave, true);
++}
++
++/* ---- the network ----------------------------------------------------------- */
++
++/* The name, the password and the page's word, each from bytes of its own, five bits a character. None that is read as
++ * another: somebody may have to type them. */
++static bool draw(session_t *s)
++{
++    static const char ALPHABET[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
++    char r[4 + 10 + 24];
++    if (!secure_random(r, sizeof(r))) {
++        return false;
++    }
++    for (size_t i = 0; i < sizeof(r); i++) {
++        r[i] = ALPHABET[r[i] & 31];
++    }
++    wifi_ap_config_t *ap = &s->ap.ap;
++    memcpy(ap->ssid, "Muse-", 5);
++    memcpy(ap->ssid + 5, r, 4);
++    ap->ssid_len = 9;
++    memcpy(ap->password, r + 4, 10);
++    memcpy(s->ticket, r + 14, 24);
++    mbedtls_platform_zeroize(r, sizeof(r));
++    portENTER_CRITICAL(&s_mux);
++    memcpy(s_view.ssid, ap->ssid, ap->ssid_len);
++    memcpy(s_view.key, ap->password, 10);
++    portEXIT_CRITICAL(&s_mux);
++    ap->channel = 6;
++    ap->max_connection = 1;
++    ap->authmode = WIFI_AUTH_WPA2_PSK;
++    ap->pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
++    return true;
++}
++
++/* From station to access point, as wifi_portal.c does. Settings stay in RAM (wifi_mgr.c picks the storage). */
++static bool open_network(session_t *s)
++{
++    const esp_netif_config_t cfg = ESP_NETIF_DEFAULT_WIFI_AP();
++    esp_netif_t *ap = esp_netif_new(&cfg);
++    if (!ap || esp_netif_attach_wifi_ap(ap) != ESP_OK || esp_wifi_set_default_wifi_ap_handlers() != ESP_OK ||
++        esp_wifi_stop() != ESP_OK || esp_wifi_set_mode(WIFI_MODE_AP) != ESP_OK ||
++        esp_wifi_set_config(WIFI_IF_AP, &s->ap) != ESP_OK || esp_wifi_start() != ESP_OK) {
++        return false;
++    }
++    for (int i = 0; i < 60; i++) {   /* up, and giving out addresses, before anybody is sent there */
++        esp_netif_dhcp_status_t dhcp;
++        if (esp_netif_is_netif_up(ap) && esp_netif_dhcps_get_status(ap, &dhcp) == ESP_OK &&
++            dhcp == ESP_NETIF_DHCP_STARTED) {
++            return portal_listen(&s->server, PORTAL_IP, 80, 53);
++        }
++        vTaskDelay(pdMS_TO_TICKS(50));
++    }
++    return false;
++}
++
++/* ---- the page's side ------------------------------------------------------- */
++
++static void tell(session_t *s, const char *state)
++{
++    snprintf(s->state, sizeof(s->state), "{\"ticket\":\"%s\",\"state\":\"%s\",\"name\":\"%s\"}", s->ticket, state,
++             identity_ble_name());
++}
++
++/* What the page sent. True: a token, and it's kept. */
++static bool take(session_t *s)
++{
++    bool token = !strcmp(s->form.ssid, FIELD) && identity_sdk_token_valid(s->form.password);
++    bool kept = token && identity_set_sdk_token(s->form.password);
++    mbedtls_platform_zeroize(&s->form, sizeof(s->form));
++    tell(s, kept ? "saved" : token ? "storage" : "invalid");
++    if (kept) {
++        ESP_LOGI(TAG, "a phone brought an SDK token: restarting with it");
++    } else {
++        ESP_LOGW(TAG, "%s", token ? "the SDK token couldn't be stored" : "what the phone sent isn't an SDK token");
++    }
++    return kept;
++}
++
++static bool phone_here(void)
++{
++    wifi_sta_list_t list;
++    return esp_wifi_ap_get_sta_list(&list) == ESP_OK && list.num > 0;
++}
++
++static void serve(session_t *s, bool change)
++{
++    int64_t end = esp_timer_get_time() + CHANGE_US, looked = 0;
++    bool kept = false;
++    while (!(kept || change) || esp_timer_get_time() < end) {
++        if (change && !kept && atomic_load(&s_leave)) {
++            break;
++        }
++        int rc = portal_poll(&s->server, page, s->state, s->ticket, &s->form);
++        int64_t now = esp_timer_get_time();
++        if (rc < 0) {
++            ESP_LOGE(TAG, "the page can't be served any more");
++            break;
++        }
++        if (kept) {
++            continue;
++        }
++        if (rc > 0 && take(s)) {
++            kept = true;
++            end = now + FAREWELL_US;
++            enter(CARDIS_SETUP_SAVED);
++        } else if (now - looked > 500000) {
++            looked = now;
++            enter(phone_here() ? CARDIS_SETUP_PHONE : CARDIS_SETUP_WAITING);
++        }
++    }
++    portal_shutdown(&s->server);
++}
++
++void cardis_setup_boot(void)
++{
++    bool asked = s_asked == ASKED, missing = !identity_sdk_token() && !config_is_provisioned();
++    s_asked = 0;
++    if (!missing && !(asked && cardis_setup_can_change())) {
++        return;
++    }
++    s_view.change = !missing;
++    enter(CARDIS_SETUP_STARTING);
++    led_status_set_state(LED_STATE_SETUP_IDLE);   /* Muse's UI: not set up, so the avatar at rest */
++    session_t *s = heap_caps_calloc(1, sizeof(*s), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++    if (s && draw(s)) {
++        tell(s, "waiting");
++        if (open_network(s)) {
++            ESP_LOGI(TAG, "%s: network %s is up, its password is on the screen",
++                     missing ? "no SDK token yet" : "another SDK token was asked for", s_view.ssid);
++            enter(CARDIS_SETUP_WAITING);
++            serve(s, !missing);
++            mbedtls_platform_zeroize(s, sizeof(*s));
++            muse_restart_soon(MUSE_RESTART_SETUP);
++            vTaskDelay(portMAX_DELAY);
++        }
++    }
++    /* The console still takes a token (">sdk_token="), and a power cycle tries again. */
++    ESP_LOGE(TAG, "the setup network couldn't be opened");
++    enter(CARDIS_SETUP_FAILED);
++    vTaskDelay(portMAX_DELAY);
++}
+diff --git a/esp32/main/cardis_setup.html b/esp32/main/cardis_setup.html
+new file mode 100644
+index 00000000..922afa19
+--- /dev/null
++++ b/esp32/main/cardis_setup.html
+@@ -0,0 +1,109 @@
++<!doctype html>
++<html lang="pt-BR">
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
++<meta name="theme-color" content="#000">
++<title>Configurar o Muse</title>
++<style>
++*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;background:#000;color:#f2efff;font:17px/1.45 system-ui,sans-serif}
++main{max-width:420px;margin:auto;padding:20px 18px 40px}h1{margin:0;color:#a77dff;font-size:26px;line-height:1.2;font-weight:600}
++p{margin:0 0 14px}#name,.dim{color:#a59fc0;font-size:15px}#name{margin:2px 0 18px}
++label{display:block;font-weight:600}textarea,button{width:100%;font:inherit;border:0;border-radius:14px}
++textarea{display:block;height:84px;margin:8px 0 6px;padding:12px 14px;resize:none;background:#1a1530;border:2px solid #a77dff;color:#f2efff;font:17px/1.35 ui-monospace,monospace;overflow-wrap:anywhere}
++button{min-height:52px;margin-top:8px;background:#a77dff;color:#140b2e;font-size:19px;font-weight:600;cursor:pointer}
++button:active{background:#c4a8ff}button:disabled{opacity:.5}
++button:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid #f2efff;outline-offset:2px}
++#err{min-height:24px;color:#ff8a8a;font-size:16px}#ok{color:#5ce08a}
++details{margin-top:22px;padding:4px 16px;border-radius:14px;background:#141024}summary{padding:12px 0;font-weight:600;cursor:pointer}
++ol{margin:0;padding:0 0 12px 22px}li{margin-bottom:10px}b{color:#fff}.url{color:#c4a8ff}
++[hidden]{display:none!important}
++</style>
++<main>
++<h1>Configurar o Muse</h1>
++<p id="name"></p>
++<form id="form" autocomplete="off">
++<p>Falta uma coisa: o seu código do Muse, que começa com <b>mgst_</b>. Ele liga esta placa à sua conta.</p>
++<label for="code">Cole o código aqui</label>
++<textarea id="code" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="mgst_..."></textarea>
++<div id="err" role="alert"></div>
++<button id="send">Enviar para a placa</button>
++<details id="how">
++<summary>Ainda não tenho o código</summary>
++<ol>
++<li>Volte o celular para a sua internet. A rede desta placa não tem internet.</li>
++<li>Aponte a câmera para o QR code do <b>Passo 1</b>, na placa, ou abra no navegador:<br><span class="url">gadgets.muse.ai/<wbr>settings/<wbr>sdk-tokens</span></li>
++<li>Entre com a <b>mesma conta</b> do aplicativo Muse.</li>
++<li>Leia os termos, marque a caixa e toque em <b>Generate token</b>.</li>
++<li>Toque em <b>Copy</b> para copiar o código.</li>
++<li>Entre de novo na rede da placa, pelo QR code do <b>Passo 2</b>, e cole o código aqui.</li>
++</ol>
++</details>
++</form>
++<section id="done" hidden role="status">
++<p id="ok"></p>
++<p>Agora ligue a placa ao aplicativo Muse:</p>
++<ol>
++<li>Volte o celular para a sua rede Wi-Fi normal e ligue o Bluetooth.</li>
++<li>No aplicativo Muse, abra <b>Ajustes</b>, <b>Dispositivos</b>, <b>Modo desenvolvedor</b> e permita dispositivos da comunidade.</li>
++<li>Toque em <b>+</b> e escolha <b id="gadget"></b>.</li>
++<li>Quando a placa perguntar, confirme nela pelo botão de falar.</li>
++<li>Escolha a sua rede Wi-Fi. Ela precisa ser de 2,4 GHz.</li>
++</ol>
++<p class="dim">Se o aplicativo recusar o código, segure o botão da placa por 5 segundos na tela Parear para colar outro.</p>
++</section>
++<noscript><p>Abra http://192.168.4.1 em um navegador com JavaScript.</p></noscript>
++</main>
++<script>
++'use strict';
++const $=id=>document.getElementById(id);
++const SEND='Enviar para a placa', LOST='Não consegui falar com a placa. Confira se o celular continua na rede dela e tente de novo.';
++let ticket='';
++// The same rule as identity_sdk_token_valid(), so that a bad paste is told apart here.
++function problem(c){
++  if(!c)return 'Cole o código no campo.';
++  if(!c.startsWith('mgst_'))return 'O código começa com mgst_. Copie de novo pelo botão Copy.';
++  if(/[^A-Za-z0-9_-]/.test(c))return 'O código tem um caractere que não existe nele. Copie de novo pelo botão Copy.';
++  if(c.length!==48)return 'O código tem 48 caracteres e este tem '+c.length+'. Copie de novo pelo botão Copy.';
++  return /[AEIMQUYcgkosw048]$/.test(c)?'':'O fim do código não confere. Copie de novo pelo botão Copy.';
++}
++const wait=ms=>new Promise(r=>setTimeout(r,ms));
++async function look(){
++  const d=await (await fetch('/networks',{cache:'no-store'})).json();
++  ticket=d.ticket; $('name').textContent=$('gadget').textContent=d.name;
++  return d.state;
++}
++function again(why){
++  $('err').textContent=why; $('send').disabled=false; $('send').textContent=SEND;
++}
++function finished(text){
++  $('code').value=''; $('form').hidden=true; $('done').hidden=false; $('ok').textContent=text;
++}
++$('form').onsubmit=async e=>{
++  e.preventDefault();
++  if($('send').disabled)return;
++  const code=$('code').value.replace(/\s+/g,''), bad=problem(code);
++  if(bad)return again(bad);
++  $('err').textContent=''; $('send').disabled=true; $('send').textContent='Enviando...';
++  let sent=false;
++  try{
++    if(!ticket)await look();
++    const body=new TextEncoder().encode('\x05token'+code);
++    const r=await fetch('/join',{method:'POST',headers:{'X-Muse-Setup':ticket},body,redirect:'error'});
++    if(!r.ok){ticket=''; return again(LOST);}
++    sent=true;
++    for(let i=0;i<8;i++){
++      const state=await look();
++      if(state==='saved')return finished('Código guardado. A placa vai reiniciar em instantes.');
++      if(state==='invalid')return again('A placa não aceitou o código. Copie de novo pelo botão Copy.');
++      if(state==='storage')return again('A placa não conseguiu guardar o código. Desligue, ligue e tente de novo.');
++      await wait(400);
++    }
++    again(LOST);
++  }catch(x){
++    if(sent)finished('Código enviado. Se a placa mostrar Pronto, está tudo certo.');
++    else{ticket=''; again(LOST);}
++  }
++};
++window.addEventListener('pagehide',()=>{$('code').value='';});
++look().catch(()=>{});
++</script></html>
 diff --git a/esp32/main/cardis_update.c b/esp32/main/cardis_update.c
 new file mode 100644
 index 00000000..968d2f51
@@ -5800,6 +6482,136 @@ index 7a3dd5fd..09cf0646 100644
  // Whether this is the boot ota_start_or_restart() restarted into.
  bool ota_boot_requested(void);
  
+diff --git a/esp32/tests/cardis_setup_page.test.mjs b/esp32/tests/cardis_setup_page.test.mjs
+new file mode 100644
+index 00000000..fe0a6fa1
+--- /dev/null
++++ b/esp32/tests/cardis_setup_page.test.mjs
+@@ -0,0 +1,124 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++/* The LL-CARDIS-M's setup page (main/cardis_setup.html) against a gadget made up here, with made-up tokens. */
++import assert from 'node:assert/strict';
++import {readFileSync} from 'node:fs';
++import {runInNewContext} from 'node:vm';
++import test from 'node:test';
++
++const html = readFileSync(new URL('../main/cardis_setup.html', import.meta.url), 'utf8');
++const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
++const TOKEN = 'mgst_' + 'Ab3_-Zz9'.repeat(5) + 'xyA';
++
++async function page(gadget = {}) {
++    const fields = Object.fromEntries(Array.from(html.matchAll(/id="(\w+)"/g), m => [m[1], {value: '', textContent: ''}]));
++    const posts = [], listeners = {};
++    let state = 'waiting';
++    const fetch = async (url, options) => {
++        if (gadget.gone) throw new TypeError('Failed to fetch');
++        if (url === '/networks') return {json: async () => ({ticket: 'fixture', state, name: 'MuseGadget-A1B2C3'})};
++        posts.push({url, ...options, body: Buffer.from(options.body)});
++        if (gadget.refuses) return {ok: false, status: 400};
++        state = gadget.says ?? 'saved';
++        if (gadget.leaves) gadget.gone = true;
++        return {ok: true, status: 202};
++    };
++    runInNewContext(script, {
++        document: {getElementById: id => fields[id]}, window: {addEventListener(name, f) { listeners[name] = f; }},
++        fetch, TextEncoder, setTimeout: f => setImmediate(f)
++    });
++    await new Promise(resolve => setImmediate(resolve));
++    const send = async text => { fields.code.value = text; await fields.form.onsubmit({preventDefault() {}}); };
++    return {fields, posts, listeners, send};
++}
++
++test('a pasted token goes out whole, whatever white space came along, and only to the gadget', async () => {
++    const {fields, posts, send} = await page();
++    assert.equal(fields.name.textContent, 'MuseGadget-A1B2C3');
++    await send(`  ${TOKEN.slice(0, 20)}\n${TOKEN.slice(20)} \r\n`);
++    assert.equal(posts.length, 1);
++    assert.equal(posts[0].url, '/join');
++    assert.equal(posts[0].method, 'POST');
++    assert.equal(posts[0].headers['X-Muse-Setup'], 'fixture');
++    assert.equal(posts[0].body.toString('latin1'), '\x05token' + TOKEN);
++    assert.equal(fields.form.hidden, true);
++    assert.equal(fields.done.hidden, false);
++    assert.equal(fields.code.value, '');
++    assert.equal(fields.gadget.textContent, 'MuseGadget-A1B2C3');
++});
++
++test('what cannot be a token is told on the page and not sent', async () => {
++    const {fields, posts, send} = await page();
++    for (const [text, why] of [
++        ['', /Cole o código/], ['abc', /começa com mgst_/], ['mgst_curto', /48 caracteres e este tem 10/],
++        [TOKEN + 'A', /este tem 49/], [TOKEN.replace('Z', 'é'), /caractere/], [TOKEN.slice(0, -1) + 'B', /fim do código/],
++    ]) {
++        await send(text);
++        assert.match(fields.err.textContent, why);
++        assert.equal(fields.send.disabled, false);
++    }
++    assert.equal(posts.length, 0);
++});
++
++test('the rule is the firmware\'s', () => {
++    const identity = readFileSync(new URL('../main/identity.c', import.meta.url), 'utf8');
++    const ends = identity.match(/strchr\("(\w+)", token\[IDENTITY_SDK_TOKEN_LEN - 1\]\)/)[1];
++    assert.ok(script.includes(`/[${ends}]$/`));
++    const header = readFileSync(new URL('../main/identity.h', import.meta.url), 'utf8');
++    assert.equal(Number(header.match(/#define IDENTITY_SDK_TOKEN_LEN (\d+)/)[1]), TOKEN.length);
++    assert.ok(script.includes(`!==${TOKEN.length})`));
++});
++
++test('the gadget\'s own answers', async () => {
++    for (const [says, why] of [['invalid', /não aceitou/], ['storage', /não conseguiu guardar/]]) {
++        const {fields, send} = await page({says});
++        await send(TOKEN);
++        assert.match(fields.err.textContent, why);
++        assert.notEqual(fields.form.hidden, true);
++        assert.equal(fields.send.disabled, false);
++    }
++});
++
++test('a lost gadget: before the token went, try again; after, look at its screen', async () => {
++    const away = {gone: true}, first = await page(away);
++    await first.send(TOKEN);
++    assert.match(first.fields.err.textContent, /continua na rede/);
++    assert.equal(first.fields.code.value, TOKEN);
++    away.gone = false;
++    await first.send(TOKEN);
++    assert.equal(first.fields.done.hidden, false);
++    const after = await page({leaves: true});
++    await after.send(TOKEN);
++    assert.match(after.fields.ok.textContent, /Se a placa mostrar Pronto/);
++});
++
++test('a page kept from an earlier start of the gadget asks for its word again', async () => {
++    const old = {refuses: true}, {fields, posts, send} = await page(old);
++    await send(TOKEN);
++    assert.match(fields.err.textContent, /tente de novo/);
++    old.refuses = false;
++    await send(TOKEN);
++    assert.equal(posts.length, 2);
++    assert.equal(fields.done.hidden, false);
++});
++
++test('leaving the page takes the token off it', async () => {
++    const {fields, listeners} = await page();
++    fields.code.value = TOKEN;
++    listeners.pagehide();
++    assert.equal(fields.code.value, '');
++});
 diff --git a/esp32/tests/link_fakes/esp_http_client.h b/esp32/tests/link_fakes/esp_http_client.h
 index e6a4db5b..4eca167e 100644
 --- a/esp32/tests/link_fakes/esp_http_client.h
@@ -5881,6 +6693,330 @@ index 5eb35659..43ac94b7 100644
  static muse_voice_view_t view;
  static float source_level;
  static muse_pose_t rendered;
+diff --git a/esp32/tests/test_cardis_setup.py b/esp32/tests/test_cardis_setup.py
+new file mode 100644
+index 00000000..494ba9ad
+--- /dev/null
++++ b/esp32/tests/test_cardis_setup.py
+@@ -0,0 +1,318 @@
++# Copyright (c) Meta Platforms, Inc. and affiliates.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++"""The LL-CARDIS-M's setup with a phone (main/cardis_setup.c): when it runs,
++what it takes, that nothing secret is logged and how it ends; and the phone's
++page. The server under it is the Wi-Fi portal's, with tests of its own
++(test_wifi_portal.py)."""
++
++import re
++import shutil
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++sys.path.insert(0, str(Path(__file__).resolve().parent))   # its helpers, also when run from esp32/ as tests.<module>
++from host_sanitizers import sanitizer_flags  # noqa: E402
++
++ROOT = Path(__file__).resolve().parents[1]
++MAIN = ROOT / "main"
++
++# What cardis_setup.c includes of ESP-IDF and other components; the harness has what they do.
++FAKES = {
++    "esp_attr.h": "#define RTC_NOINIT_ATTR\n",
++    # The session lasts until the restart: one buffer, which each start finds cleared.
++    "esp_heap_caps.h": """#include <assert.h>
++#include <string.h>
++#define MALLOC_CAP_SPIRAM 0
++#define MALLOC_CAP_8BIT 0
++static inline void *heap_caps_calloc(size_t n, size_t size, int caps)
++{
++    static _Alignas(16) char room[8192];
++    assert(n * size <= sizeof(room) && !caps);
++    return memset(room, 0, sizeof(room));
++}
++""",
++    "esp_log.h": """void say(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
++#define ESP_LOGE(...) say(__VA_ARGS__)
++#define ESP_LOGW(...) say(__VA_ARGS__)
++#define ESP_LOGI(...) say(__VA_ARGS__)
++""",
++    "esp_netif.h": """#include <stdbool.h>
++#define ESP_OK 0
++typedef int esp_err_t;
++typedef struct { int x; } esp_netif_t, esp_netif_config_t;
++typedef int esp_netif_dhcp_status_t;
++#define ESP_NETIF_DHCP_STARTED 1
++#define ESP_NETIF_DEFAULT_WIFI_AP() { 0 }
++esp_netif_t *esp_netif_new(const esp_netif_config_t *c);
++bool esp_netif_is_netif_up(esp_netif_t *n);
++esp_err_t esp_netif_dhcps_get_status(esp_netif_t *n, esp_netif_dhcp_status_t *st);
++""",
++    "esp_timer.h": "#include <stdint.h>\nint64_t esp_timer_get_time(void);\n",
++    "esp_wifi.h": """#include <stdint.h>
++enum { WIFI_MODE_AP, WIFI_IF_AP, WIFI_AUTH_WPA2_PSK, WIFI_CIPHER_TYPE_CCMP };
++typedef struct { uint8_t ssid[32], password[64], ssid_len, channel, max_connection; int authmode, pairwise_cipher; } wifi_ap_config_t;
++typedef union { wifi_ap_config_t ap; } wifi_config_t;
++typedef struct { int num; } wifi_sta_list_t;
++int esp_wifi_stop(void), esp_wifi_start(void), esp_wifi_set_mode(int m), esp_wifi_set_config(int i, wifi_config_t *c);
++int esp_wifi_ap_get_sta_list(wifi_sta_list_t *l);
++""",
++    "esp_wifi_default.h": "int esp_netif_attach_wifi_ap(esp_netif_t *n), esp_wifi_set_default_wifi_ap_handlers(void);\n",
++    "freertos/FreeRTOS.h": """#define portMUX_TYPE int
++#define portMUX_INITIALIZER_UNLOCKED 0
++#define portENTER_CRITICAL(m) ((void)(m))
++#define portEXIT_CRITICAL(m) ((void)(m))
++#define pdMS_TO_TICKS(ms) (ms)
++#define portMAX_DELAY 0xffffffffu
++""",
++    "freertos/task.h": "void vTaskDelay(unsigned ticks);\n",
++    "mbedtls/platform_util.h": "#include <stddef.h>\nvoid mbedtls_platform_zeroize(void *p, size_t n);\n",
++    "muse_restart.h": """#define MUSE_RESTART_SETUP 7
++void muse_restart_soon(int why);
++void muse_restart_soon_after(int why, unsigned ms);
++""",
++    "secure_random.h": "#include <stdbool.h>\n#include <stddef.h>\nbool secure_random(void *out, size_t n);\n",
++}
++
++HARNESS = r"""
++#include <assert.h>
++#include <setjmp.h>
++#include <stdarg.h>
++#include <stdlib.h>
++#include "cardis_setup.c"
++
++#define A "mgst_" "Ab3_-Zz9Ab3_-Zz9Ab3_-Zz9Ab3_-Zz9Ab3_-Zz9xyA"
++#define B "mgst_" "Qw7-_Rt5Qw7-_Rt5Qw7-_Rt5Qw7-_Rt5Qw7-_Rt5uvY"
++
++const char fake_page[] asm("_binary_cardis_setup_html_start") = "the page";
++
++static jmp_buf over;
++static int64_t clock_us;
++static const char *stored, *built_in;
++static char kept[64], logged[4096], told[160], ticket[32];
++static bool provisioned, flash_full, no_radio, no_ap, listening;
++static int restarts, phones;
++static wifi_ap_config_t ap;
++
++/* What the phone does, a step a poll: '.' nothing, 'j' joins, 'l' leaves, 'A' and 'B' a token, 'x' another field, '!'
++ * a token that isn't one, 'c' the gadget's cancel button, 'e' the server fails. */
++static const char *script;
++
++bool config_is_provisioned(void) { return provisioned; }
++const char *identity_sdk_token(void) { return stored ? stored : built_in; }
++bool identity_sdk_token_valid(const char *t) { return strlen(t) == 48 && !strncmp(t, "mgst_", 5) && strchr("AEIMQUYcgkosw048", t[47]); }
++bool identity_set_sdk_token(const char *t) { assert(identity_sdk_token_valid(t)); if (flash_full) return false; strcpy(kept, t); return true; }
++const char *identity_ble_name(void) { return "MuseGadget-A1B2C3"; }
++void say(const char *tag, const char *fmt, ...)
++{
++    size_t n = strlen(logged);
++    va_list ap_;
++    va_start(ap_, fmt);
++    n += (size_t)vsnprintf(logged + n, sizeof(logged) - n, fmt, ap_);
++    va_end(ap_);
++    assert(n + 2 < sizeof(logged) && tag);
++    strcat(logged, "\n");
++}
++esp_netif_t *esp_netif_new(const esp_netif_config_t *c) { static esp_netif_t n; (void)c; return &n; }
++bool esp_netif_is_netif_up(esp_netif_t *n) { (void)n; return !no_ap; }
++esp_err_t esp_netif_dhcps_get_status(esp_netif_t *n, esp_netif_dhcp_status_t *st) { (void)n; *st = ESP_NETIF_DHCP_STARTED; return 0; }
++int64_t esp_timer_get_time(void) { return clock_us; }
++int esp_wifi_stop(void) { return 0; }
++int esp_wifi_start(void) { return 0; }
++int esp_wifi_set_mode(int m) { assert(m == WIFI_MODE_AP); return 0; }
++int esp_wifi_set_config(int i, wifi_config_t *c) { assert(i == WIFI_IF_AP); ap = c->ap; return 0; }
++int esp_wifi_ap_get_sta_list(wifi_sta_list_t *l) { l->num = phones; return 0; }
++int esp_netif_attach_wifi_ap(esp_netif_t *n) { (void)n; return 0; }
++int esp_wifi_set_default_wifi_ap_handlers(void) { return 0; }
++void led_status_set_state(led_state_t s) { assert(s == LED_STATE_SETUP_IDLE); }
++void mbedtls_platform_zeroize(void *p, size_t n) { memset(p, 0, n); }
++void muse_restart_soon(int why) { assert(why == MUSE_RESTART_SETUP); restarts++; }
++void muse_restart_soon_after(int why, unsigned ms) { assert(why == MUSE_RESTART_SETUP && ms); restarts++; }
++void vTaskDelay(unsigned ticks)
++{
++    if (ticks == portMAX_DELAY) {
++        longjmp(over, 1);
++    }
++    clock_us += ticks * 1000LL;
++}
++bool secure_random(void *out, size_t n)
++{
++    static unsigned x = 12345;
++    if (no_radio) return false;
++    for (size_t i = 0; i < n; i++) { x = x * 1103515245u + 12345; ((char *)out)[i] = (char)(x >> 16); }
++    return true;
++}
++bool portal_listen(portal_server_t *s, const char *address, unsigned http, unsigned dns)
++{
++    (void)s;
++    assert(!strcmp(address, CARDIS_SETUP_PAGE) && http == 80 && dns == 53);
++    return listening = true;
++}
++void portal_shutdown(portal_server_t *s) { (void)s; listening = false; }
++int portal_poll(portal_server_t *s, const char *html, const char *state, const char *word, portal_join_t *join)
++{
++    (void)s;
++    assert(listening && !strcmp(html, "the page") && strlen(word) == 24);
++    strcpy(told, state);
++    strcpy(ticket, word);
++    clock_us += 200000;
++    char step = *script ? *script++ : '.';
++    strcpy(join->ssid, step == 'x' ? "Casa" : "token");
++    switch (step) {
++    case 'j': phones = 1; return 0;
++    case 'l': phones = 0; return 0;
++    case 'c': cardis_setup_leave(); return 0;
++    case 'e': return -1;
++    case 'A': strcpy(join->password, A); return 1;
++    case 'B': strcpy(join->password, B); return 1;
++    case 'x': strcpy(join->password, A); return 1;
++    case '!': strcpy(join->password, "mgst_curto_demais"); return 1;
++    default: return 0;
++    }
++}
++
++static cardis_setup_phase_t phase(void)
++{
++    cardis_setup_view_t v;
++    cardis_setup_view(&v);
++    return v.phase;
++}
++
++/* A start: true if it was for the setup, which never returns. */
++static bool boot(const char *steps)
++{
++    memset(&s_view, 0, sizeof(s_view));
++    s_leave = false;
++    script = steps;
++    kept[0] = logged[0] = told[0] = '\0';
++    restarts = phones = 0;
++    clock_us = 5000000;
++    if (setjmp(over)) {
++        /* Never on the console: the token, the network's password, the page's word. */
++        assert(!strstr(logged, "mgst_") && !strstr(logged, "Ab3_") && !strstr(logged, "Qw7-"));
++        assert(!ap.password[0] || !strstr(logged, (char *)ap.password));
++        assert(!ticket[0] || !strstr(logged, ticket));
++        return true;
++    }
++    cardis_setup_boot();
++    assert(phase() == CARDIS_SETUP_OFF && !logged[0]);
++    return false;
++}
++
++int main(void)
++{
++    s_asked = 0x12345678;   /* what RTC memory has after a power cut */
++
++    /* A gadget with a token, or paired without one of its own, starts as ever. */
++    stored = A;
++    assert(!boot("A"));
++    stored = NULL, built_in = A;
++    assert(!boot("A"));
++    built_in = NULL, provisioned = true;
++    assert(!boot("A"));
++    provisioned = false;
++
++    /* Without: the network has a password, one phone fits, and a token ends it. */
++    assert(boot("..j....!....x....l....j...A"));
++    assert(!strcmp(kept, A) && restarts == 1 && phase() == CARDIS_SETUP_SAVED && !listening);
++    assert(strstr(told, "\"state\":\"saved\"") && strstr(told, "\"name\":\"MuseGadget-A1B2C3\"") && strstr(told, ticket));
++    assert(ap.max_connection == 1 && ap.authmode == WIFI_AUTH_WPA2_PSK && ap.ssid_len == 9 && !memcmp(ap.ssid, "Muse-", 5));
++    assert(strlen((char *)ap.password) == 10);
++    cardis_setup_view_t v;
++    cardis_setup_view(&v);
++    assert(!v.change && !strcmp(v.ssid, (char *)ap.ssid) && !strcmp(v.key, (char *)ap.password));
++    char first[16];
++    strcpy(first, v.key);
++    int64_t took = clock_us;
++    assert(took > 5000000 + 26 * 200000 + FAREWELL_US);   /* the page heard of it */
++
++    /* Each time another password; nobody comes, and it waits for days. A server that fails starts over. */
++    char *days = malloc(3 * 24 * 3600 * 5 + 2);
++    memset(days, '.', 3 * 24 * 3600 * 5);
++    strcpy(days + 3 * 24 * 3600 * 5, "e");
++    assert(boot(days) && restarts == 1 && !kept[0] && strcmp(first, (char *)ap.password));
++    free(days);
++
++    /* What isn't a token, or can't be stored, is said, and the next one is taken. The cancel button isn't for this. */
++    flash_full = true;
++    assert(boot("jAe") && !kept[0] && strstr(told, "storage") && restarts == 1);
++    flash_full = false;
++    assert(boot("j!e") && !kept[0] && strstr(told, "invalid"));
++    assert(boot("jxe") && !kept[0] && strstr(told, "invalid"));
++    assert(boot("c....A") && !strcmp(kept, A));
++
++    /* No randomness or no access point: no open network instead, and no loop of restarts. */
++    memset(&ap, 0, sizeof(ap));
++    no_radio = true;
++    assert(boot("A") && phase() == CARDIS_SETUP_FAILED && !kept[0] && !ap.ssid_len && !restarts);
++    no_radio = false, no_ap = true;
++    assert(boot("A") && phase() == CARDIS_SETUP_FAILED && !kept[0] && !restarts);
++    no_ap = false;
++
++    /* Another token: only from the gadget itself, only while it isn't paired, and once. */
++    assert(!cardis_setup_can_change() && !cardis_setup_open());
++    stored = A, provisioned = true;
++    assert(!cardis_setup_can_change() && !cardis_setup_open());
++    provisioned = false, restarts = 0;
++    assert(cardis_setup_can_change() && cardis_setup_open() && restarts == 1);
++    assert(boot("jB") && !strcmp(kept, B) && restarts == 1);
++    cardis_setup_view(&v);
++    assert(v.change);
++    assert(!boot("B"));
++
++    /* Left with the button, or after a while, the one there stays. */
++    assert(cardis_setup_open() && boot("..c") && !kept[0] && restarts == 1 && clock_us < 5000000 + 10 * 200000);
++    assert(cardis_setup_open() && boot("") && !kept[0] && restarts == 1 && clock_us >= 5000000 + CHANGE_US);
++    /* Asked for, and paired before the restart: no. */
++    assert(cardis_setup_open());
++    provisioned = true;
++    assert(!boot("B"));
++    puts("ok");
++    return 0;
++}
++"""
++
++
++class CardisSetupTest(unittest.TestCase):
++    def test_setup(self):
++        with tempfile.TemporaryDirectory() as d:
++            d = Path(d)
++            for name, text in FAKES.items():
++                (d / name).parent.mkdir(exist_ok=True)
++                (d / name).write_text("#pragma once\n" + text)
++            (d / "harness.c").write_text(HARNESS)
++            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", *sanitizer_flags(), "-I", d, "-I", MAIN,
++                            "-I", ROOT / "components" / "muse", d / "harness.c", "-o", d / "t"], check=True)
++            out = subprocess.run([d / "t"], check=True, capture_output=True, text=True, timeout=60).stdout
++            self.assertEqual(out, "ok\n")
++
++    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
++    def test_page(self):
++        subprocess.run(["node", "--test", ROOT / "tests" / "cardis_setup_page.test.mjs"], check=True, timeout=60)
++
++    def test_page_is_self_contained(self):
++        # Served with a policy that lets nothing in from outside (portal_server.c), over a network without internet.
++        page = (MAIN / "cardis_setup.html").read_text()
++        self.assertNotRegex(page, r"(src|href)=|@import|url\(")
++        self.assertLess(len(page.encode()), 12 * 1024)
++        # The link the panel shows as a QR code is the one the page names.
++        header = (ROOT / "components/muse/boards/ll_cardis_m/cardis_setup.h").read_text()
++        link = re.search(r'CARDIS_SETUP_URL "https://([^"]+)"', header).group(1)
++        self.assertIn(link, page.replace("<wbr>", ""))
++
++
++if __name__ == "__main__":
++    unittest.main()
 diff --git a/esp32/tests/test_cardis_update.py b/esp32/tests/test_cardis_update.py
 new file mode 100644
 index 00000000..80951412
@@ -6293,10 +7429,10 @@ index 00000000..f17c33d6
 +    unittest.main()
 diff --git a/esp32/tests/test_ll_cardis_m.py b/esp32/tests/test_ll_cardis_m.py
 new file mode 100644
-index 00000000..96789619
+index 00000000..e189c785
 --- /dev/null
 +++ b/esp32/tests/test_ll_cardis_m.py
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,403 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -6430,6 +7566,7 @@ index 00000000..96789619
 +#include <string.h>
 +#include "cJSON.h"
 +#include "ll_cardis_m.h"
++#include "cardis_setup.h"
 +#include "cardis_ui.h"
 +#include "cardis_strip.h"
 +#include "cardis_update.h"
@@ -6444,6 +7581,7 @@ index 00000000..96789619
 +bool cardis_mirrored(void) { return mirrored; }
 +const cardis_config_t *cardis_config(void) { static const cardis_config_t c = { .leds = 30, .max_ma = 500 }; return &c; }
 +bool cardis_set_mirrored(bool on) { DID("mirrored %d", on); return saves; }
++bool cardis_setup_open(void) { DID("another token"); return saves; }
 +void cardis_ui_text(unsigned screens, const char *text, int seconds) { DID("text %u %s %d", screens, text, seconds); }
 +bool cardis_ui_expression(const char *name, int seconds) { DID("look %s %d", name, seconds); return strcmp(name, "dead"); }
 +void cardis_ui_status(int seconds) { DID("status %d", seconds); }
@@ -6675,11 +7813,11 @@ index 00000000..96789619
 +    def test_console(self) -> None:
 +        got = self.run_commands(">panel?", ">panel.status", ">panel.test", ">panel.text=oi, tudo bem", ">avatar.look=upset",
 +                                ">strip=solid,1,2,3,40", ">strip=rainbow", ">panel.mirrored=on", ">panel.mirrored=off",
-+                                ">panel.mirrored=maybe", ">volume=3", ">strip")
-+        self.assertEqual([ours for ours, _ in got], [1] * 9 + [0] * 3)
++                                ">setup.token", ">panel.mirrored=maybe", ">volume=3", ">strip", ">setup.reset")
++        self.assertEqual([ours for ours, _ in got], [1] * 10 + [0] * 4)
 +        self.assertEqual([did for _, did in got], ["", "status 15", "test 15", "text 2 oi, tudo bem 20", "look upset 20",
 +                                                   "strip 1 1,2,3 40", "strip 3 0,0,0 25", "mirrored 1", "mirrored 0",
-+                                                   "", "", ""])
++                                                   "another token", "", "", "", ""])
 +
 +    def test_muse_is_told_of_every_command_and_no_other(self) -> None:
 +        told = (ROOT / "main" / "noise_control.cpp").read_text()
@@ -6851,10 +7989,10 @@ index a835c1fe..59656ead 100755
  [ -n "${paced:-}" ] && esptool="$root/tools/muse/paced_esptool.py"
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/MuseDevilsEye.ino b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/MuseDevilsEye.ino
 new file mode 100644
-index 00000000..d9c17068
+index 00000000..736d3d94
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/MuseDevilsEye.ino
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,115 @@
 +/*
 + * MUSE NO DEVIL'S EYE (placa LL-CARDIS-M V1.1), gravado pela IDE do Arduino
 + *
@@ -6878,9 +8016,8 @@ index 00000000..d9c17068
 + *   3. Terminou? Desligue, tire esses dois fios e ligue de novo.
 + *   4. Espere a instalação: o anel nos displays enche e fica verde.
 + *
-+ * Depois, no Monitor Serial (115200, "Nova linha"), mande uma vez:
-+ *   >sdk_token=SEU_TOKEN
-+ * O token nunca deve ser escrito neste arquivo.
++ * Depois, siga os dois QR codes do display 2 com o celular: eles pegam o seu
++ * código do Muse e o entregam à placa. O código nunca deve ser escrito neste arquivo.
 + */
 +#include "src/instalador.h"
 +
@@ -7049,7 +8186,7 @@ index 00000000..205acb07
 +#endif
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/src/instalador.cpp b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/src/instalador.cpp
 new file mode 100644
-index 00000000..2406171d
+index 00000000..7a53c7a5
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/src/instalador.cpp
 @@ -0,0 +1,264 @@
@@ -7310,7 +8447,7 @@ index 00000000..2406171d
 +
 +  telaMostrar(VERDE, 100, "INSTALADO", "PRONTO");
 +  Serial.println("Muse instalado e conferido. Reiniciando nele.\n"
-+                 "Na primeira vez, mande por aqui, com \"Nova linha\":  >sdk_token=SEU_TOKEN");
++                 "Na primeira vez, siga com o celular os QR codes do display 2.");
 +  Serial.flush();
 +  delay(2000);
 +  ESP.restart();
@@ -7652,10 +8789,10 @@ index 00000000..36c73344
 +void telaMostrar(uint16_t cor, int por_cento, const char *cima, const char *meio);
 diff --git a/esp32/tools/muse/devils_eye_arduino/README.md b/esp32/tools/muse/devils_eye_arduino/README.md
 new file mode 100644
-index 00000000..91c43a35
+index 00000000..2f814052
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/README.md
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,162 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -7743,15 +8880,21 @@ index 00000000..91c43a35
 +
 +## 5. Token e pareamento
 +
-+1. Crie o seu token de desenvolvedor em gadgets.muse.ai.
-+2. No Monitor Serial, com 115200 e **Nova linha**, mande `>sdk_token=` seguido do
-+   token. A placa guarda e reinicia. Se ela não voltar sozinha, desligue e ligue.
++1. Aponte a câmera do celular para o QR code do **Passo 1**, no display 2. No site,
++   entre com a conta do app Muse, aceite os termos, toque em **Generate token** e
++   em **Copy**.
++2. Aponte para o QR code do **Passo 2**. O celular entra na rede da placa e a
++   página abre sozinha: cole o código e envie. Se ela não abrir, vá a
++   `http://192.168.4.1`. A placa guarda o código e reinicia.
 +3. No app Muse, em **Ajustes, Dispositivos, Modo desenvolvedor**, permita
 +   dispositivos da comunidade. Depois toque em adicionar e escolha o nome que
 +   aparece no painel.
 +4. Quando a placa mostrar "Parear agora?", aperte o botão de falar, ou encoste o
 +   GPIO32 no GND por um instante.
 +5. Escolha uma rede Wi-Fi de 2,4 GHz no app.
++
++Prefere o cabo? No Monitor Serial, com 115200 e **Nova linha**, mande
++`>sdk_token=` seguido do token, no lugar dos passos 1 e 2.
 +
 +**O token é um segredo.** Nunca o escreva no `.ino`, e não envie a ninguém o trecho
 +do Monitor Serial em que ele aparece. O sketch não contém token nenhum.

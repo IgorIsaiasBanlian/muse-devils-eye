@@ -1,1 +1,3 @@
-- Atualização pela internet, a partir dos releases deste repositório.
+- Primeira configuração pelo celular, sem computador: o display 2 mostra dois QR codes, um para pegar o código do Muse e outro para entrar na rede da placa, onde uma página em português recebe o código.
+- Trocar o código sem cabo: na tela Parear, segure um botão por 5 segundos.
+- O aviso do que acontece ao segurar um botão agora aparece no painel mesmo com o menu aberto.

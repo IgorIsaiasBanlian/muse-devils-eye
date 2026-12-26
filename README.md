@@ -87,14 +87,18 @@ Em **Actions**, escolha **Compilar e publicar** e clique em **Run workflow**. Qu
 
 Baixe o `MuseDevilsEye.zip` **deste release**, extraia, abra na IDE e siga o README que vem dentro. Este é assinado com a sua chave e conhece o seu repositório. Um sketch de outra origem não recebe as suas atualizações.
 
+### 7. Configurar pelo celular
+
+O display 2 mostra dois QR codes. O primeiro abre o site em que você pega o seu código do Muse. O segundo coloca o celular na rede da própria placa, e uma página em português recebe o código. Depois é só parear no aplicativo Muse. Uma placa que já tem o código pula esta parte.
+
 ## Publicar uma versão nova
 
 1. Faça a mudança, por exemplo trocando os arquivos de `muse/`, e escreva em `NOVIDADES.md` o que mudou.
-2. Edite `versao.txt` com um número maior, como `1.2.0`, e salve com **Commit changes**.
+2. Edite `versao.txt` com um número maior, como `1.3.0`, e salve com **Commit changes**.
 
 O resto é automático. A placa avisa em até um dia. Para não esperar, peça ao Muse que procure uma atualização, ou mande `>update.check` no Monitor Serial.
 
-Para testar o caminho inteiro sem mudar nada, publique `1.1.1` e veja a placa se atualizar.
+Para testar o caminho inteiro sem mudar nada, publique `1.2.1` e veja a placa se atualizar.
 
 ## Se algo der errado no Actions
 
