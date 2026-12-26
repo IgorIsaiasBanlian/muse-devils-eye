@@ -58,7 +58,7 @@ index ceedfc77..d3b52aa0 100644
          list(APPEND srcs "boards/board_fnk0104b.c")
      elseif(CONFIG_MUSE_BOARD_GUITION_JC3248W535)
 diff --git a/esp32/components/muse/Kconfig b/esp32/components/muse/Kconfig
-index 9679161b..6922fc67 100644
+index 9679161b..564d6f71 100644
 --- a/esp32/components/muse/Kconfig
 +++ b/esp32/components/muse/Kconfig
 @@ -307,6 +307,10 @@ menu "Muse"
@@ -80,7 +80,7 @@ index 9679161b..6922fc67 100644
          default "fnk0104b" if MUSE_BOARD_FNK0104B
          default "guition_jc3248w535" if MUSE_BOARD_GUITION_JC3248W535
          default "waveshare_s3_lcd7" if MUSE_BOARD_WAVESHARE_S3_LCD7
-@@ -573,6 +578,229 @@ menu "Muse"
+@@ -573,6 +578,240 @@ menu "Muse"
              the photo isn't kept once it has gone up. Another camera board
              adds its capture to muse_photo_note.c and to this dependency.
  
@@ -171,17 +171,21 @@ index 9679161b..6922fc67 100644
 +        int "Talk button GPIO (low when pressed)"
 +        default 22
 +        help
-+            22 is the pair of pads KEY1. Confirms pairing with a press;
-+            holding it records a voice note where there's a microphone. With
-+            no button fitted, joining the two pads is the press.
++            22 is the pair of pads S1, marked KEY2 on the back; they carry
++            the board's 12 V. Confirms pairing with a press; holding it
++            records a voice note where there's a microphone. With no button
++            fitted, joining the two pads is the press.
 +
 +    config MUSE_LL_CARDIS_M_MENU_GPIO
-+        int "Menu button GPIO (low when pressed)"
-+        default 19
++        int "Menu button GPIO (low when pressed), -1: one button for both"
++        range -1 33
++        default -1
 +        help
-+            19 is the pair of pads KEY2. Opens and moves through the menu,
-+            moves through a question's options (a longer hold answers), and
-+            held 5 s forgets the pairing and Wi-Fi.
++            Opens and moves through the menu, moves through a question's
++            options (a longer hold answers), and held 5 s forgets the pairing
++            and Wi-Fi. 19 is the pair of pads S2, marked KEY1 on the back,
++            free where there's no microphone on Q3's leg. Without one, a tap
++            on the talk button does this and holding it does the rest.
 +
 +    config MUSE_LL_CARDIS_M_VOICE
 +        bool "Look for an added INMP441 microphone and MAX98357A amplifier"
@@ -189,37 +193,43 @@ index 9679161b..6922fc67 100644
 +        help
 +            At boot the board listens for the microphone. Found, it offers
 +            voice; otherwise it runs as a gadget without voice and lets go of
-+            the pins. Off, neither is built in.
++            the pins. Off, neither is built in. The microphone's default pins
++            are the three a wire reaches beside the button's: pad P24, Q3's
++            leg and LED1's pad (devices/ll-cardis-m.md). None is left for an
++            amplifier there, so Muse's replies are read.
 +
 +    config MUSE_LL_CARDIS_M_MIC_BCLK_GPIO
 +        int "INMP441 SCK GPIO"
 +        depends on MUSE_LL_CARDIS_M_VOICE
-+        default 18
++        default 4
 +
 +    config MUSE_LL_CARDIS_M_MIC_WS_GPIO
 +        int "INMP441 WS GPIO"
 +        depends on MUSE_LL_CARDIS_M_VOICE
-+        default 32
++        default 19
 +
 +    config MUSE_LL_CARDIS_M_MIC_SD_GPIO
 +        int "INMP441 SD GPIO"
 +        depends on MUSE_LL_CARDIS_M_VOICE
-+        default 21
++        default 18
 +
 +    config MUSE_LL_CARDIS_M_SPK_BCLK_GPIO
-+        int "MAX98357A BCLK GPIO"
++        int "MAX98357A BCLK GPIO, -1: no amplifier"
 +        depends on MUSE_LL_CARDIS_M_VOICE
-+        default 33
++        range -1 33
++        default -1
 +
 +    config MUSE_LL_CARDIS_M_SPK_WS_GPIO
-+        int "MAX98357A LRC GPIO"
++        int "MAX98357A LRC GPIO, -1: no amplifier"
 +        depends on MUSE_LL_CARDIS_M_VOICE
-+        default 23
++        range -1 33
++        default -1
 +
 +    config MUSE_LL_CARDIS_M_SPK_DIN_GPIO
-+        int "MAX98357A DIN GPIO"
++        int "MAX98357A DIN GPIO, -1: no amplifier"
 +        depends on MUSE_LL_CARDIS_M_VOICE
-+        default 25
++        range -1 33
++        default -1
 +
 +    config MUSE_LL_CARDIS_M_AMP_SD_GPIO
 +        int "MAX98357A SD (shutdown) GPIO, -1: not wired"
@@ -228,20 +238,21 @@ index 9679161b..6922fc67 100644
 +        default -1
 +        help
 +            Optional: the amplifier already shuts down when its clock stops.
-+            GPIO5 is free for it.
 +
 +    config MUSE_LL_CARDIS_M_STRIP
 +        bool "WS2812B LED strip"
 +        default y
 +        help
-+            Muse's strip.set and the console's >strip= drive a strip on pad
-+            P24. The pin isn't touched until one is used. Power the strip
-+            from a supply of its own, never from the board.
++            Muse's strip.set and the console's >strip= drive a strip. Pad P24
++            (GPIO4) takes one where the microphone isn't on it. The pin isn't
++            touched until one is used. Power the strip from a supply of its
++            own, never from the board.
 +
 +    config MUSE_LL_CARDIS_M_STRIP_GPIO
-+        int "LED strip data GPIO"
++        int "LED strip data GPIO, -1: no strip"
 +        depends on MUSE_LL_CARDIS_M_STRIP
-+        default 4
++        range -1 33
++        default -1
 +
 +    config MUSE_LL_CARDIS_M_STRIP_LEDS
 +        int "LEDs on the strip"
@@ -312,10 +323,10 @@ index 9679161b..6922fc67 100644
          depends on MUSE_BOARD_M5STACK_STACKCHAN && !MUSE_WASM_APPS
 diff --git a/esp32/components/muse/boards/board_ll_cardis_m.c b/esp32/components/muse/boards/board_ll_cardis_m.c
 new file mode 100644
-index 00000000..70673d46
+index 00000000..78849110
 --- /dev/null
 +++ b/esp32/components/muse/boards/board_ll_cardis_m.c
-@@ -0,0 +1,548 @@
+@@ -0,0 +1,610 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -372,6 +383,7 @@ index 00000000..70673d46
 +#include "freertos/task.h"
 +
 +#include "ll_cardis_m/cardis_audio.h"
++#include "ll_cardis_m/cardis_button.h"
 +#include "ll_cardis_m/cardis_setup.h"
 +#include "ll_cardis_m/cardis_strip.h"
 +#include "ll_cardis_m/cardis_ui.h"
@@ -430,12 +442,22 @@ index 00000000..70673d46
 +static esp_err_t init(void)
 +{
 +    ESP_RETURN_ON_ERROR(muse_gpio_button_init(&s_talk, CARDIS_TALK), TAG, "talk button");
-+    ESP_RETURN_ON_ERROR(muse_gpio_button_init(&s_menu, CARDIS_MENU), TAG, "menu button");
++    if (CARDIS_MENU >= 0) {
++        ESP_RETURN_ON_ERROR(muse_gpio_button_init(&s_menu, CARDIS_MENU), TAG, "menu button");
++    } else {
++        s_board.talk_button = s_board.aux_button = SAY("gadget's", "da placa");   /* one for both (one_button) */
++    }
 +#if CONFIG_MUSE_LL_CARDIS_M_STRIP
 +    ESP_RETURN_ON_ERROR(cardis_strip_init(), TAG, "strip");
 +#endif
 +#if CONFIG_MUSE_LL_CARDIS_M_VOICE
 +    s_voice = cardis_audio_probe();
++    if (s_voice && CARDIS_SPK_DIN < 0) {   /* a microphone alone: replies are read, not heard */
++        s_board.audio_init = NULL;
++        s_board.mic_init = cardis_mic_init;
++        s_board.mic_power = cardis_mic_power;
++        s_board.mic_read = cardis_mic_read;
++    }
 +#endif
 +    if (!s_voice) {
 +        s_board.audio_init = NULL;   /* a display-only gadget: Muse offers no voice */
@@ -694,9 +716,9 @@ index 00000000..70673d46
 + * A 5 s hold forgets the pairing and Wi-Fi, as on the other boards: the menu
 + * button always, the talk button only while holding it doesn't record a voice
 + * note (no microphone, or not set up yet). Never a press that answers the
-+ * pairing prompt. ">setup.reset" on the console does the same. With nothing
-+ * left to forget but an SDK token, it asks for another one instead
-+ * (cardis_setup.h).
++ * pairing prompt. Muse's menu and ">setup.reset" on the console do the same.
++ * With nothing left to forget but an SDK token, it asks for another one
++ * instead (cardis_setup.h).
 + */
 +static void watch_reset(bool menu_taken, bool talk_taken)
 +{
@@ -738,8 +760,59 @@ index 00000000..70673d46
 +    }
 +}
 +
++/*
++ * With one button (no menu button), a tap is the menu button's press: it opens
++ * the menu and steps down it, and confirms a pairing, a gadget's first or a
++ * later one. Held, it's the talk button: it talks, and picks in the menu. The
++ * first setup, a question's options and an update's offer take both before
++ * Muse does: a tap is the next one or no, held is this one or yes. A press is
++ * for what was up as it began, or for nothing.
++ */
++static unsigned one_button(void)
++{
++    static cb_button_t button;
++    static uint32_t up_seq;
++    static enum { MUSE, SETUP, OPTIONS, OFFER } whose;
++    static bool talking;
++    unsigned ev = muse_gpio_button_poll(&s_talk), out = 0;
++    (void)muse_input_press_seen_for(0);   /* Muse hears of the press later, with where it was last seen up */
++    bool can_leave, setup = cardis_ui_setup_up(&can_leave);
++    if (ev & MUSE_BTN_TALK_PRESS) {
++        up_seq = s_talk.up_seq;
++        whose = setup ? SETUP : cardis_ui_options_up() ? OPTIONS : cardis_ui_offer_up() ? OFFER : MUSE;
++    }
++    cb_event_t e = cb_poll(&button, ev & MUSE_BTN_TALK_PRESS, ev & MUSE_BTN_TALK_RELEASE, esp_timer_get_time());
++    bool tap = e == CB_TAP, hold = e == CB_HOLD;
++    if (whose == MUSE) {
++        out = tap ? MUSE_BTN_AUX_PRESS | MUSE_BTN_AUX_RELEASE : hold ? MUSE_BTN_TALK_PRESS : 0;
++        talking = talking || hold;
++    } else if (whose == SETUP && setup && tap) {
++        cardis_ui_setup_next();
++    } else if (whose == SETUP && setup && hold && can_leave) {
++        cardis_setup_leave();
++    } else if (whose == OPTIONS && cardis_ui_options_up() && tap) {
++        cardis_ui_options_next();
++    } else if (whose == OPTIONS && cardis_ui_options_up() && hold) {
++        cardis_ui_options_answer();
++    } else if (whose == OFFER && cardis_ui_offer_up() && (tap || hold)) {
++        cardis_ui_offer_answer(hold);
++    }
++    if (e == CB_LET_GO && talking) {
++        talking = false;
++        out = MUSE_BTN_TALK_RELEASE;
++    }
++    watch_reset(false, whose != MUSE);
++    if (out & (MUSE_BTN_TALK_PRESS | MUSE_BTN_AUX_PRESS)) {
++        muse_input_press_seen_up(up_seq);
++    }
++    return muse_input_press_seen_for(out);
++}
++
 +static unsigned poll_buttons(void)
 +{
++    if (CARDIS_MENU < 0) {
++        return one_button();
++    }
 +    static bool options;   /* this press of the menu button is a question's */
 +    static bool install, later;   /* this press answers an update's offer */
 +    static bool next, leave;      /* this one is the first setup's */
@@ -866,10 +939,10 @@ index 00000000..70673d46
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_audio.c b/esp32/components/muse/boards/ll_cardis_m/cardis_audio.c
 new file mode 100644
-index 00000000..c6e6be9b
+index 00000000..941584f1
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_audio.c
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,303 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -892,7 +965,8 @@ index 00000000..c6e6be9b
 + * a bus of its own the amplifier's clock stops between replies, which is what
 + * puts a MAX98357A in its silent shutdown. Both run at Muse's 16 kHz, a rate
 + * the MAX98357A takes (not 24 kHz, which its datasheet excludes), so nothing
-+ * is resampled. The classic ESP32 has exactly these two controllers.
++ * is resampled. The classic ESP32 has exactly these two controllers. The
++ * amplifier is optional: without its pins the microphone is on its own.
 + *
 + * Datasheets: InvenSense INMP441 (24 bits, most significant first, in a 32-bit
 + * slot; L/R low: left; 2^18 clocks to start), Analog Devices MAX98357A
@@ -1014,43 +1088,63 @@ index 00000000..c6e6be9b
 +    return true;
 +}
 +
-+static int mic_enable(const audio_codec_data_if_t *h, esp_codec_dev_type_t type, bool on)
++/* The microphone alone, as Muse takes one without a codec: mono, and Muse has the gain. Its own noise is well over what
++ * the cut to 16 bits adds. */
++esp_err_t cardis_mic_init(void)
 +{
-+    (void)h;
-+    (void)type;
++    return s_rx ? ESP_OK : ESP_ERR_INVALID_STATE;   /* the probe set it up */
++}
++
++esp_err_t cardis_mic_power(bool on)
++{
 +    if (on != s_rx_on) {
-+        if ((on ? i2s_channel_enable(s_rx) : i2s_channel_disable(s_rx)) != ESP_OK) {
-+            return ESP_CODEC_DEV_DRV_ERR;
-+        }
++        ESP_RETURN_ON_ERROR(on ? i2s_channel_enable(s_rx) : i2s_channel_disable(s_rx), TAG, "microphone");
 +        s_rx_on = on;
 +        s_dc = 0;
 +    }
-+    return ESP_CODEC_DEV_OK;
++    return ESP_OK;
 +}
 +
-+/* Muse reads 16-bit stereo: the microphone goes in slot 0. The gain works on all 24 bits, before they're cut to 16. */
-+static int mic_read(const audio_codec_data_if_t *h, uint8_t *data, int size)
++/* 16-bit samples, `step` apart. The gain works on all 24 bits, before they're cut. */
++static esp_err_t read_mic(int16_t *out, int step, int frames)
 +{
-+    (void)h;
-+    int16_t *out = (int16_t *)data;
-+    for (int frames = size / 4; frames > 0;) {
++    while (frames > 0) {
 +        int32_t in[BLOCK * 2];
 +        int n = frames > BLOCK ? BLOCK : frames;
 +        size_t got, bytes = (size_t)n * 2 * sizeof(in[0]);
 +        if (i2s_channel_read(s_rx, in, bytes, &got, pdMS_TO_TICKS(1000)) != ESP_OK || got != bytes) {
-+            return ESP_CODEC_DEV_READ_FAIL;
++            return ESP_FAIL;
 +        }
 +        for (int i = 0; i < n; i++) {
 +            int32_t v = in[i * 2 + s_slot] >> 8;             /* 24 bits */
 +            s_dc += v - (s_dc >> 8);                         /* a 10 Hz high-pass */
 +            int64_t loud = ((int64_t)(v - (s_dc >> 8)) * s_gain_q8) >> 16;
-+            out[0] = loud > INT16_MAX ? INT16_MAX : loud < INT16_MIN ? INT16_MIN : (int16_t)loud;
-+            out[1] = 0;
-+            out += 2;
++            *out = loud > INT16_MAX ? INT16_MAX : loud < INT16_MIN ? INT16_MIN : (int16_t)loud;
++            out += step;
 +        }
 +        frames -= n;
 +    }
-+    return ESP_CODEC_DEV_OK;
++    return ESP_OK;
++}
++
++esp_err_t cardis_mic_read(int16_t *mono, size_t frames)
++{
++    return read_mic(mono, 1, (int)frames);
++}
++
++static int mic_enable(const audio_codec_data_if_t *h, esp_codec_dev_type_t type, bool on)
++{
++    (void)h;
++    (void)type;
++    return cardis_mic_power(on) == ESP_OK ? ESP_CODEC_DEV_OK : ESP_CODEC_DEV_DRV_ERR;
++}
++
++/* With an amplifier Muse reads 16-bit stereo, the microphone in slot 0. */
++static int mic_read(const audio_codec_data_if_t *h, uint8_t *data, int size)
++{
++    (void)h;
++    memset(data, 0, (size_t)size);
++    return read_mic((int16_t *)data, 2, size / 4) == ESP_OK ? ESP_CODEC_DEV_OK : ESP_CODEC_DEV_READ_FAIL;
 +}
 +
 +void cardis_audio_set_mic_gain(esp_codec_dev_handle_t mic, int db)
@@ -1154,10 +1248,10 @@ index 00000000..c6e6be9b
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_audio.h b/esp32/components/muse/boards/ll_cardis_m/cardis_audio.h
 new file mode 100644
-index 00000000..3ed079ac
+index 00000000..a3f3ab1b
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_audio.h
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,45 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -1190,7 +1284,12 @@ index 00000000..3ed079ac
 + * 0.4 s: an INMP441 needs a quarter second of clock before it sends. */
 +bool cardis_audio_probe(void);
 +
-+/* muse_board_t's audio hooks, after a probe that found the microphone. */
++/* muse_board_t's hooks for a microphone alone, after a probe that found it. */
++esp_err_t cardis_mic_init(void);
++esp_err_t cardis_mic_power(bool on);
++esp_err_t cardis_mic_read(int16_t *mono, size_t frames);
++
++/* The same with an amplifier too. */
 +esp_err_t cardis_audio_init(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t *mic);
 +void cardis_audio_set_mic_gain(esp_codec_dev_handle_t mic, int db);
 +void cardis_audio_power(bool on);
@@ -1198,6 +1297,63 @@ index 00000000..3ed079ac
 +/* Both I2S channels' DMA: 4 buffers of 10 ms. */
 +#define CARDIS_DMA_DESC 4
 +#define CARDIS_DMA_FRAMES 160
+diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_button.h b/esp32/components/muse/boards/ll_cardis_m/cardis_button.h
+new file mode 100644
+index 00000000..df62ca61
+--- /dev/null
++++ b/esp32/components/muse/boards/ll_cardis_m/cardis_button.h
+@@ -0,0 +1,51 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++
++/*
++ * One button that does the work of two: tapped or held. Which of them a press
++ * is shows CB_HOLD_MS after it began, or as it's let go before that.
++ */
++#define CB_HOLD_MS 250   /* what Muse itself takes for a tap (muse_voice.c, HOLD_MS) */
++
++typedef enum { CB_NONE, CB_TAP, CB_HOLD, CB_LET_GO } cb_event_t;   /* CB_LET_GO: of a press that was CB_HOLD */
++
++typedef struct {
++    enum { CB_UP, CB_DOWN, CB_HELD } is;
++    int64_t at_us;
++} cb_button_t;
++
++/* Once a poll, with its edges. */
++static inline cb_event_t cb_poll(cb_button_t *b, bool pressed, bool released, int64_t now_us)
++{
++    if (pressed) {
++        b->is = CB_DOWN;
++        b->at_us = now_us;
++    }
++    if (released && b->is != CB_UP) {
++        cb_event_t e = b->is == CB_DOWN ? CB_TAP : CB_LET_GO;
++        b->is = CB_UP;
++        return e;
++    }
++    if (b->is == CB_DOWN && now_us - b->at_us >= CB_HOLD_MS * 1000) {
++        b->is = CB_HELD;
++        return CB_HOLD;
++    }
++    return CB_NONE;
++}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c b/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c
 new file mode 100644
 index 00000000..21dfaa4f
@@ -1649,10 +1805,10 @@ index 00000000..21dfaa4f
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_config.c b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
 new file mode 100644
-index 00000000..51861b0f
+index 00000000..d08018a0
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,235 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -1752,13 +1908,13 @@ index 00000000..51861b0f
 +    { "strip", &s_config.strip, -1, 33, true },
 +    { "backlight", &s_config.backlight, -1, 33, true },
 +    { "talk", &s_config.talk, 0, 33, true },
-+    { "menu", &s_config.menu, 0, 33, true },
++    { "menu", &s_config.menu, -1, 33, true },
 +    { "mic_bclk", &s_config.mic_bclk, 0, 33, true },
 +    { "mic_ws", &s_config.mic_ws, 0, 33, true },
 +    { "mic_sd", &s_config.mic_sd, 0, 33, true },
-+    { "spk_bclk", &s_config.spk_bclk, 0, 33, true },
-+    { "spk_ws", &s_config.spk_ws, 0, 33, true },
-+    { "spk_din", &s_config.spk_din, 0, 33, true },
++    { "spk_bclk", &s_config.spk_bclk, -1, 33, true },
++    { "spk_ws", &s_config.spk_ws, -1, 33, true },
++    { "spk_din", &s_config.spk_din, -1, 33, true },
 +    { "amp_sd", &s_config.amp_sd, -1, 33, true },
 +    { "voice", &s_config.voice, 0, VOICE, false },
 +    { "mirrored", &s_config.mirrored, 0, 1, false },
@@ -1780,18 +1936,34 @@ index 00000000..51861b0f
 +    }
 +}
 +
-+/* The installer up to 1.2.0 wrote every setting, with buttons and voice on pins that turned out to have no pad (32, 33) or
-+ * to be the KEY pads' (19, 22). A unit with just those four chose none of them: they become today's. */
-+static bool move_first_pins(void)
++/* Installers before 1.4.0 wrote every setting, with most of voice, and at first the buttons, on pins no wire reaches
++ * (ll_cardis_m.h). A unit with just one of those sets chose none of it: it becomes today's. A strip on P24, which the
++ * microphone has now, goes with it. */
++static bool move_old_pins(void)
 +{
-+    if (s_config.talk != 32 || s_config.menu != 33 || s_config.mic_ws != 19 || s_config.spk_bclk != 22) {
-+        return false;
++    static const struct {
++        int16_t talk, menu, mic_ws, spk_bclk;
++    } OLD[] = { { 32, 33, 19, 22 }, { 22, 19, 32, 33 } };
++    for (unsigned i = 0; i < sizeof(OLD) / sizeof(OLD[0]); i++) {
++        if (s_config.talk != OLD[i].talk || s_config.menu != OLD[i].menu || s_config.mic_ws != OLD[i].mic_ws ||
++            s_config.spk_bclk != OLD[i].spk_bclk || s_config.mic_bclk != 18 || s_config.mic_sd != 21 ||
++            s_config.spk_ws != 23 || s_config.spk_din != 25) {
++            continue;
++        }
++        s_config.talk = DEFAULTS.talk;
++        s_config.menu = DEFAULTS.menu;
++        s_config.mic_bclk = DEFAULTS.mic_bclk;
++        s_config.mic_ws = DEFAULTS.mic_ws;
++        s_config.mic_sd = DEFAULTS.mic_sd;
++        s_config.spk_bclk = DEFAULTS.spk_bclk;
++        s_config.spk_ws = DEFAULTS.spk_ws;
++        s_config.spk_din = DEFAULTS.spk_din;
++        if (s_config.strip == 4) {
++            s_config.strip = DEFAULTS.strip;
++        }
++        return true;
 +    }
-+    s_config.talk = DEFAULTS.talk;
-+    s_config.menu = DEFAULTS.menu;
-+    s_config.mic_ws = DEFAULTS.mic_ws;
-+    s_config.spk_bclk = DEFAULTS.spk_bclk;
-+    return true;
++    return false;
 +}
 +
 +bool cardis_pins_ok(const cardis_config_t *c)
@@ -1806,7 +1978,7 @@ index 00000000..51861b0f
 +        }
 +        used |= bit;
 +    }
-+    return true;
++    return (c->spk_bclk < 0) == (c->spk_din < 0) && (c->spk_ws < 0) == (c->spk_din < 0);
 +}
 +
 +const cardis_config_t *cardis_config(void)
@@ -1837,8 +2009,8 @@ index 00000000..51861b0f
 +        *FIELDS[i].to = (int16_t)v;
 +    }
 +    nvs_close(h);
-+    if (move_first_pins()) {
-+        ESP_LOGI(TAG, "the first installer's pins: the buttons are on KEY1 and KEY2 now");
++    if (move_old_pins()) {
++        ESP_LOGI(TAG, "an earlier installer's pins: today's defaults instead");
 +    }
 +    free_voice_pins();
 +    if (!cardis_pins_ok(&s_config)) {
@@ -2317,10 +2489,10 @@ index 00000000..e4c67eb9
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
 new file mode 100644
-index 00000000..916582f5
+index 00000000..036a0325
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
-@@ -0,0 +1,1320 @@
+@@ -0,0 +1,1337 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2964,10 +3136,11 @@ index 00000000..916582f5
 +
 +/* Where a button goes: as the board marks its pads, or the GPIO of one its owner put elsewhere. */
 +#define PADS(gpio) pads(gpio, (char[12]){ 0 })
++#define ONE_BUTTON (CARDIS_MENU < 0)   /* tapped or held (board_ll_cardis_m.c, one_button) */
 +static const char *pads(int gpio, char name[12])
 +{
-+    if (gpio == CARDIS_KEY1 || gpio == CARDIS_KEY2) {
-+        return gpio == CARDIS_KEY1 ? "KEY1" : "KEY2";
++    if (gpio == CARDIS_S1 || gpio == CARDIS_S2) {
++        return gpio == CARDIS_S1 ? "S1, KEY2" : "S2, KEY1";   /* the front's name, the back's */
 +    }
 +    snprintf(name, 12, "GPIO%d", gpio);
 +    return name;
@@ -3024,7 +3197,9 @@ index 00000000..916582f5
 +    if (step == WORDS) {
 +        p->kind = BODY_LINES;
 +        snprintf(s_body, sizeof(s_body), T("Wi-Fi\n%s\npassword\n%s", "Wi-Fi\n%s\nsenha\n%s"), s_setup.ssid, s_setup.key);
-+        p->sub = s_setup.change ? T("menu button: cancel", "botão menu: cancelar") : "http://" CARDIS_SETUP_PAGE;
++        p->sub = !s_setup.change ? "http://" CARDIS_SETUP_PAGE
++                 : ONE_BUTTON    ? T("hold: cancel", "segure: cancelar")
++                                 : T("menu button: cancel", "botão menu: cancelar");
 +        return;
 +    }
 +    p->body = NULL;
@@ -3065,8 +3240,14 @@ index 00000000..916582f5
 +        size_t n = (size_t)snprintf(s_body, sizeof(s_body), "%s\n", u->found);
 +        if (u->mode == CU_MODE_NIGHT) {
 +            snprintf(s_body + n, sizeof(s_body) - n, "%s",
-+                     T("Installs by itself at 3 am. To do it now, press the talk button.",
-+                       "Instala sozinha às 3h. Para instalar agora, aperte o botão de falar."));
++                     ONE_BUTTON ? T("Installs by itself at 3 am. To do it now, hold the button.",
++                                    "Instala sozinha às 3h. Para instalar agora, segure o botão.")
++                                : T("Installs by itself at 3 am. To do it now, press the talk button.",
++                                    "Instala sozinha às 3h. Para instalar agora, aperte o botão de falar."));
++        } else if (ONE_BUTTON) {
++            snprintf(s_body + n, sizeof(s_body) - n, "%s",
++                     T("Hold the button to install. A tap is for later.",
++                       "Segure o botão para instalar. Um toque deixa para depois."));
 +        } else {
 +            snprintf(s_body + n, sizeof(s_body) - n,
 +                     T("Press the talk button (%s) to install, or menu (%s) for later.",
@@ -3131,8 +3312,15 @@ index 00000000..916582f5
 +        }
 +        p->title = T("Pair now?", "Parear agora?");
 +        snprintf(s_body, sizeof(s_body),
-+                 T("Press the talk button (%s) for a moment.", "Aperte o botão de falar (%s) por um instante."),
++                 ONE_BUTTON ? T("Press the button (%s) for a moment.", "Dê um toque no botão (%s).")
++                            : T("Press the talk button (%s) for a moment.", "Aperte o botão de falar (%s) por um instante."),
 +                 PADS(CARDIS_TALK));
++        return true;
++    }
++    if (screen == CARDIS_PANEL && ONE_BUTTON && muse_menu_is_open()) {
++        p->title = "Menu";
++        p->kind = BODY_LINES;
++        snprintf(s_body, sizeof(s_body), "%s", T("tap: next\nhold: choose", "toque: desce\nsegure: escolhe"));
 +        return true;
 +    }
 +    if (link == MUSE_LINK_UNPAIRED || link == MUSE_LINK_PAIRING) {
@@ -3164,6 +3352,7 @@ index 00000000..916582f5
 +            n += (size_t)snprintf(s_body + n, sizeof(s_body) - n, "%s%s %s", n ? "\n" : "",
 +                                  i == s_option_sel ? LV_SYMBOL_RIGHT : LV_SYMBOL_BULLET, s_options.labels[i]);
 +        }
++        p->sub = ONE_BUTTON ? T("tap: next\nhold: choose", "toque: próxima\nsegure: escolher") : NULL;
 +        return true;
 +    }
 +    if (here && update_page(now, p)) {
@@ -4116,10 +4305,10 @@ index 00000000..a70be05e
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
 new file mode 100644
-index 00000000..e53b4b13
+index 00000000..b4865707
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,149 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -4156,16 +4345,18 @@ index 00000000..e53b4b13
 + * driving them hangs the board), 12 (high at power-on it sets the flash to
 + * 1.8 V), 0 (download mode), 1 and 3 (the console) and the panels' own.
 + *
-+ * Of these only 4 (pad P24) and 13 (pad P20) come out as they are. 22 and 19
-+ * are behind the pads KEY1 and KEY2, two for a button each: a transistor pulls
-+ * the pin low while they're joined, as the stock firmware reads them. The
-+ * others are at the chip's own pins alone.
++ * Of these a wire reaches five (measured on a unit): 4 at pad P24, 13 at pad
++ * P20, 18 at the unfitted LED1's pad away from LED2, and 22 and 19 at the lone
++ * legs of Q2 and Q3. Those two transistors pull their pins low while the two
++ * pads of S1 (KEY2 on the back) or of S2 (KEY1) are joined, for a button each;
++ * the square pads carry the board's 12 V. The other pins are at the chip's own
++ * alone.
 + */
 +#define CARDIS_FREE_PINS \
 +    (1ULL << 4 | 1ULL << 5 | 1ULL << 13 | 1ULL << 18 | 1ULL << 19 | 1ULL << 21 | 1ULL << 22 | 1ULL << 23 | \
 +     1ULL << 25 | 1ULL << 32 | 1ULL << 33)
-+#define CARDIS_KEY1 22
-+#define CARDIS_KEY2 19
++#define CARDIS_S1 22
++#define CARDIS_S2 19
 +#define CARDIS_BIT(pin) ((pin) >= 0 ? 1ULL << ((pin) & 63) : 0ULL)
 +#define CARDIS_CLAIM(taken, pin) \
 +    static_assert(!(CARDIS_BIT(pin) & ~CARDIS_FREE_PINS), #pin " isn't one of the board's free pins"); \
@@ -4196,6 +4387,9 @@ index 00000000..e53b4b13
 +#define CARDIS_DEFAULT_SPK_WS CONFIG_MUSE_LL_CARDIS_M_SPK_WS_GPIO
 +#define CARDIS_DEFAULT_SPK_DIN CONFIG_MUSE_LL_CARDIS_M_SPK_DIN_GPIO
 +#define CARDIS_DEFAULT_AMP_SD CONFIG_MUSE_LL_CARDIS_M_AMP_SD_GPIO
++static_assert(CARDIS_DEFAULT_MIC_BCLK >= 0 && CARDIS_DEFAULT_MIC_WS >= 0 && CARDIS_DEFAULT_MIC_SD >= 0, "voice needs the microphone's pins");
++static_assert((CARDIS_DEFAULT_SPK_BCLK < 0) == (CARDIS_DEFAULT_SPK_DIN < 0) && (CARDIS_DEFAULT_SPK_WS < 0) == (CARDIS_DEFAULT_SPK_DIN < 0),
++              "an amplifier needs all three of its pins");
 +#define CARDIS_USED3 (CARDIS_USED2 | CARDIS_BIT(CARDIS_DEFAULT_MIC_BCLK) | CARDIS_BIT(CARDIS_DEFAULT_MIC_WS) | CARDIS_BIT(CARDIS_DEFAULT_MIC_SD))
 +CARDIS_CLAIM(CARDIS_USED2, CARDIS_DEFAULT_MIC_BCLK);
 +CARDIS_CLAIM(CARDIS_USED2 | CARDIS_BIT(CARDIS_DEFAULT_MIC_BCLK), CARDIS_DEFAULT_MIC_WS);
@@ -4216,8 +4410,9 @@ index 00000000..e53b4b13
 + */
 +#define CARDIS_WIRING_NS "ll_cardis"   /* muse_owner_keys.h keeps it through an owner change */
 +typedef struct {
-+    int16_t cs2, strip, backlight, talk, menu;
-+    int16_t mic_bclk, mic_ws, mic_sd, spk_bclk, spk_ws, spk_din, amp_sd;   /* -1, all of them, with voice 0 */
++    int16_t cs2, strip, backlight, talk, menu;   /* menu -1: one button for both (board_ll_cardis_m.c, one_button) */
++    int16_t mic_bclk, mic_ws, mic_sd;  /* -1 with voice 0 */
++    int16_t spk_bclk, spk_ws, spk_din, amp_sd;   /* the first three -1: a microphone alone */
 +    int16_t voice;                     /* 0: don't look for the voice parts, their pins are free for others */
 +    int16_t mirrored, swap, turn1, turn2;
 +    int16_t leds, order, max_ma;       /* order: 0 GRB, 1 RGB, 2 BGR */
@@ -4225,7 +4420,7 @@ index 00000000..e53b4b13
 +    int16_t update;                    /* cu_mode_t (cardis_update_core.h) */
 +} cardis_config_t;
 +const cardis_config_t *cardis_config(void);
-+/* Every pin is free on the board, and none is in it twice. */
++/* Every pin is free on the board, none is in it twice, and an amplifier has all of its own. */
 +bool cardis_pins_ok(const cardis_config_t *c);
 +
 +#define CARDIS_CS2 (cardis_config()->cs2)
@@ -4655,7 +4850,7 @@ index 6c57f31b..a9127b48 100644
  | FoloToy AI Passport | `esp32c3` | [`devices/sdkconfig.muse`](sdkconfig.muse), [`devices/sdkconfig.muse-ai-passport`](sdkconfig.muse-ai-passport) | `tools/muse/board.sh build ai-passport` |
 diff --git a/esp32/devices/guides/ll-cardis-m.md b/esp32/devices/guides/ll-cardis-m.md
 new file mode 100644
-index 00000000..196d0920
+index 00000000..8860b24e
 --- /dev/null
 +++ b/esp32/devices/guides/ll-cardis-m.md
 @@ -0,0 +1,64 @@
@@ -4678,8 +4873,8 @@ index 00000000..196d0920
 +
 +An ESP32 board (LL-CARDIS-M, "Devil's Eye V6.0") with two small round displays.
 +One shows Muse's avatar; the other is a panel with the time, Wi-Fi, what Muse
-+is doing and what it answers. No touch screen or battery. Some units have an
-+added microphone and speaker: `panel.status` says in `voice`.
++is doing and what it answers. No touch screen, speaker or battery. Some units
++have an added microphone: `panel.status` says in `voice`.
 +
 +## What it can do
 +
@@ -4698,8 +4893,8 @@ index 00000000..196d0920
 +  seconds for the answer. Installing waits for a press on the gadget, or 3 am.
 +- `display.*` commands show an image in the avatar's place, 240x240 and
 +  round, until `display.show_animation` or a press.
-+- With voice, holding talk records a voice note; the reply is text
-+  on the panel.
++- With voice, holding the button records a voice note; the reply is text on
++  the panel.
 +- If it lists `device.discover`, it's a bridge to the home network. The scan
 +  takes up to 90 seconds: work from the last result.
 +
@@ -4710,13 +4905,13 @@ index 00000000..196d0920
 +
 +## Controls
 +
-+Buttons are added by the owner: talk (hold to speak, a press confirms pairing)
-+and menu (opens settings; a tap moves through a question's options, a longer
-+press answers).
++One button, added by the owner. A tap opens the menu, steps down it, moves
++through a question's options and confirms pairing. Holding it speaks, or
++picks in the menu or question.
 +
 +## Recovery
 +
-+- Holding the menu button for 5 seconds forgets Wi-Fi and the pairing.
++- "Refazer pareamento" in the menu forgets Wi-Fi and the pairing.
 +- If it's frozen, unplug it and plug it in.
 +
 +## Limits
@@ -4725,10 +4920,10 @@ index 00000000..196d0920
 +- Commands work only while it's connected.
 diff --git a/esp32/devices/ll-cardis-m.md b/esp32/devices/ll-cardis-m.md
 new file mode 100644
-index 00000000..bf102f3d
+index 00000000..08c6634d
 --- /dev/null
 +++ b/esp32/devices/ll-cardis-m.md
-@@ -0,0 +1,569 @@
+@@ -0,0 +1,584 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -4748,8 +4943,8 @@ index 00000000..bf102f3d
 +# LL-CARDIS-M V1.1 (Devil's Eye V6.0)
 +
 +**Experimental.** O porte compila, roda no emulador de ESP32 da Espressif (sem
-+rádio) e teve as telas conferidas no simulador do SDK. O autor do porte ainda
-+não o testou na placa real.
++rádio) e teve as telas conferidas no simulador do SDK. Os pinos foram medidos em
++uma placa real. O funcionamento nela ainda não foi testado pelo autor do porte.
 +
 +A placa é vendida como enfeite de "olho" com dois displays redondos. Com este
 +porte ela vira um gadget do Muse:
@@ -4763,8 +4958,8 @@ index 00000000..bf102f3d
 +Na primeira vez, o display 2 guia a configuração com dois QR codes, e tudo se faz
 +pelo celular.
 +
-+Microfone, alto-falante, botões e fita de LED são opcionais. Sem eles o gadget
-+liga e funciona normalmente, sem voz.
++Botão, microfone e fita de LED são opcionais. Sem eles o gadget liga e funciona
++normalmente, sem voz. As respostas do Muse aparecem como texto no painel.
 +
 +## Resumo da placa
 +
@@ -4795,22 +4990,18 @@ index 00000000..bf102f3d
 +
 +| Sinal | GPIO | Liga em |
 +| --- | --- | --- |
-+| Dados da fita de LED | 4 (pad P24) | DIN da fita |
-+| Botão de falar | 22 (pads KEY1) | entre os dois furos do KEY1 |
-+| Botão de menu | 19 (pads KEY2) | entre os dois furos do KEY2 |
-+| INMP441 SCK | 18 | SCK |
-+| INMP441 WS | 32 | WS |
-+| INMP441 SD | 21 | SD |
-+| MAX98357A BCLK | 33 | BCLK |
-+| MAX98357A LRC | 23 | LRC |
-+| MAX98357A DIN | 25 | DIN |
++| Botão | 22 | entre os dois furos do **S1** (no verso, KEY2) |
++| INMP441 SCK | 4 | pad **P24** |
++| INMP441 WS | 19 | perna sozinha do **Q3** |
++| INMP441 SD | 18 | pad do **LED1** mais longe do LED2 |
 +
 +A compilação recusa qualquer pino que não esteja na lista dos livres (4, 5, 13,
 +18, 19, 21, 22, 23, 25, 32 e 33) ou que seja usado duas vezes.
 +
-+**O que tem ponto de solda.** Só o GPIO4 (P24), o GPIO13 (P20, usado pelo CS do
-+display 2) e os KEY1 e KEY2. Os outros livres existem apenas nas pernas do ESP32,
-+que têm 0,4 mm entre centros. Isso inclui os pinos da voz.
++**Onde um fio alcança.** Além do P20 (GPIO13, CS do display 2), só esses quatro. Os
++outros livres existem apenas nas pernas do ESP32, que têm 0,4 mm entre centros.
++Por isso não sobra pino para um amplificador, e a fita de LED disputa o P24 com o
++microfone: é um ou outro.
 +
 +### Nunca use
 +
@@ -4822,17 +5013,29 @@ index 00000000..bf102f3d
 +| 0, 2 e 15 | pinos de boot |
 +| 1 e 3 | console e gravação |
 +
-+### De onde vêm os pinos dos KEY
++### De onde vêm estes pinos
 +
-+Do firmware de fábrica, guardado em `Backup do Firmware Original` no repositório
-+tiktok_followers_display. O `display.mpy` cria `KEY1` no GPIO22 e `KEY2` no
-+GPIO19, os dois como entrada com pull-up, e trata 0 como apertado. O `boot.py`
-+repete o GPIO19 com o nome `key2`. Na placa, duas trilhas saem dessas pernas do
-+ESP32 e vão até R5 e R6, junto dos KEY.
++Medidos em uma placa real, com um programa que dá uma tensão média diferente a
++cada GPIO:
 +
-+O mesmo arquivo cria `LED1` no GPIO18, como saída. A placa tem os pads LED1 e
-+LED2 sem LED montado. O firmware de fábrica também aciona o GPIO32 como luz de
-+fundo, mas o conector do display não tem fio para isso.
++| Ponto | Medido | Conclusão |
++| --- | --- | --- |
++| P24 | 0,3 V | GPIO4 |
++| Perna sozinha do Q2 | 1,8 V | GPIO22, o botão S1 |
++| Perna sozinha do Q3 | 1,2 V | GPIO19, o botão S2 |
++| LED1, pad mais longe do LED2 | 0,9 V | GPIO18 |
++| LED1, o outro pad | 3,3 V | alimentação |
++| LED2 | 3,3 V e GND | só um LED de energia, sem GPIO |
++| Furos quadrados do S1 e do S2 | 12 V | a alimentação da placa |
++
++Que o S1 aciona o Q2 e o S2 aciona o Q3 vem da posição das peças na placa, não de
++uma medida. Confirme antes de soldar: com o Muse ligado, una os dois furos do S1
++com uma pinça por um instante. A tela da configuração avança ou o menu abre.
++
++**Atenção aos nomes.** Os botões têm dois nomes na placa: S1 e S2 na frente, KEY2 e
++KEY1 no verso, nesta ordem. O firmware de fábrica chama de `KEY1` o GPIO22, que é
++o S1, ou seja, o contrário do que está impresso no verso. Este documento usa S1 e
++S2.
 +
 +## Os dois displays
 +
@@ -4871,8 +5074,8 @@ index 00000000..bf102f3d
 +| Atualização | avatar | "Atualizando" |
 +| Reinício inesperado | avatar | o motivo, por 12 segundos |
 +
-+Uma imagem enviada pelo Muse ocupa o lugar do avatar até um botão ou até o Muse
-+voltar ao avatar, como nas placas de uma tela só. O painel continua funcionando.
++Uma imagem enviada pelo Muse ocupa o lugar do avatar até um toque no botão ou até
++o Muse voltar ao avatar, como nas placas de uma tela só. O painel continua funcionando.
 +
 +A hora vem da internet (SNTP) com o fuso de Brasília. Para outro fuso, mude
 +"Local time's offset from UTC" em `idf.py menuconfig`. Não há horário de verão.
@@ -4938,75 +5141,81 @@ index 00000000..bf102f3d
 +Desligue tudo da energia antes de ligar qualquer fio. Todos os GNDs precisam
 +estar unidos.
 +
-+### Botões
++### O botão
 +
-+| Botão | Ligação | Função |
++Um botão comum, normalmente aberto, de dois fios, entre os dois furos do **S1**.
++Não precisa de resistor nem de GND. Sem botão, unir os dois furos com uma pinça
++por um instante é o mesmo que apertar.
++
++**O furo quadrado tem os 12 V da placa.** É assim mesmo: o botão leva esses 12 V,
++por um resistor, à base do Q2, e o Q2 põe o GPIO22 em 0. O ESP32 nunca vê os
++12 V, desde que o furo quadrado só encoste no redondo ao lado. Nunca o ligue ao
++GND, a um GPIO, ao microfone ou a um pad.
++
++| Situação | Toque curto | Segurar |
 +| --- | --- | --- |
-+| Falar | os dois furos do KEY1 | toque confirma o pareamento, segurar grava, soltar envia |
-+| Menu | os dois furos do KEY2 | abre o menu e desce, em uma pergunta passa as opções |
++| Tela normal | abre o menu | grava a mensagem, soltar envia |
++| Menu | desce um item | escolhe o item |
++| "Parear agora?" | confirma | confirma só o primeiro pareamento |
++| Pergunta do Muse | próxima opção | responde com a opção marcada |
++| "Nova versão" | deixa para depois | instala |
++| Primeira configuração | próxima tela | cancela, se for uma troca de código |
 +
-+Use botões comuns, normalmente abertos, de dois fios. Não precisam de resistor nem
-+de GND. Entre os furos e o ESP32 há um transistor por KEY (Q2 e Q3), que leva o
-+pino a 0 quando os furos são unidos.
++Segurar começa a valer em um quarto de segundo. Para falar, segure, espere o
++display 2 mostrar "Ouvindo" e só então fale.
 +
-+**Confira antes de soldar**, porque um dos furos pode ter a tensão da fonte:
++**Apagar pareamento e Wi-Fi.** No menu, escolha **Refazer pareamento**. Sem voz, ou
++antes de parear, segurar o botão por 5 segundos faz o mesmo. Já sem pareamento, os
++5 segundos abrem o assistente para trocar o token.
 +
-+1. Placa desligada, multímetro em continuidade: nenhum furo dos KEY pode apitar
-+   com o GND.
-+2. Placa ligada nos seus 12 V, multímetro na escala de 20 V DC, ponta preta no
-+   GND: anote a tensão dos quatro furos. O esperado, em cada KEY, é um furo com tensão, igual nos dois
-+   KEY, e o outro perto de 0 V. Pelas trilhas, o que tem tensão é o quadrado.
-+3. Deu isso: una os dois furos do KEY1 com uma pinça por um instante. Na tela da
-+   configuração, o display 2 passa para o próximo passo. Na tela "Parear agora?",
-+   a placa confirma.
-+4. Algum furo apitou com o GND, ou nenhum tem tensão: não una os furos. O circuito
-+   é outro e o botão se liga de outro jeito.
++**Um segundo botão** é possível no S2, em placa sem microfone, porque o WS usa o
++Q3. Ponha 19 em "Menu button GPIO". O do S1 passa a falar e escolher, com um
++toque ou segurando, e o do S2 cuida do menu: desce, deixa para depois, e segurado
++por 5 segundos apaga o pareamento.
 +
-+Nunca ligue um furo dos KEY direto a um GPIO, a um pad ou ao GND.
++### Voz: microfone INMP441
 +
-+Em uma pergunta do Muse, um toque no botão de menu passa para a próxima opção e
-+segurar por quase 1 segundo responde. Também dá para responder pelo app.
++| INMP441 | Placa | Solda |
++| --- | --- | --- |
++| VDD | pad **3.3V** | fácil |
++| GND | pad **GND** | fácil |
++| L/R | junto do GND, no próprio módulo | fácil |
++| SCK | pad **P24** | fácil |
++| WS | perna sozinha do **Q3** | fina |
++| SD | pad do **LED1** mais longe do LED2 | fina |
 +
-+**Segurar 5 segundos apaga pareamento e Wi-Fi.** Vale sempre para o botão de
-+menu. Para o botão de falar vale só enquanto não houver voz ou pareamento, porque
-+com voz segurar esse botão grava. Sem pareamento, os mesmos 5 segundos abrem o
-+assistente para trocar o token.
++- **3,3 V, nunca 5 V nem 12 V.** Acima de 3,6 V ele queima. Os furos quadrados do S1
++  e do S2 e o conector P5 têm 12 V, e o Q3 fica perto deles.
++- O pad ao lado, no LED1, é a alimentação de 3,3 V. Um pingo de solda não pode unir
++  os dois.
++- Não una os furos do S2 enquanto o microfone usa o Q3: isso prende o WS em 0.
++- Use fio fino, tipo wire-wrap (AWG 30), com menos de 15 cm, longe da antena, e
++  prenda-o com cola ou fita para não arrancar o pad.
++- Ponha um capacitor cerâmico de 100 nF entre VDD e GND do INMP441, se o módulo não
++  tiver um.
 +
-+Sem botões, una os dois furos do KEY1 por um instante: é o mesmo que apertar.
-+
-+### Voz: INMP441 e MAX98357A
-+
-+**Os sinais da voz não têm furo nem pad nesta placa.** Ligar as peças exige soldar
-+fios finos nas pernas do ESP32, com microscópio e prática. Sem elas, tudo funciona
-+por texto.
-+
-+| INMP441 | Placa | | MAX98357A | Placa ou fonte |
-+| --- | --- | --- | --- | --- |
-+| VDD | **3V3** | | VIN | **5 V de fonte separada**, nunca 12 V |
-+| GND | GND | | GND | GND, unido ao da placa |
-+| L/R | GND | | BCLK | GPIO33 |
-+| SCK | GPIO18 | | LRC | GPIO23 |
-+| WS | GPIO32 | | DIN | GPIO25 |
-+| SD | GPIO21 | | SD | deixe solto |
-+
-+- **Nunca ligue o INMP441 em 5 V.** Ele queima.
-+- Não tire os 5 V do amplificador do regulador da placa. Os picos de som
-+  reiniciam o ESP32.
-+- Ponha um capacitor eletrolítico de 470 µF, 10 V ou mais, entre VIN e GND do
-+  MAX98357A, bem perto dele. Confira a polaridade.
-+- Ponha um capacitor cerâmico de 100 nF entre VDD e GND do INMP441.
-+- Use alto-falante de 4 a 8 Ω, 3 W. As duas saídas do MAX98357A vão só para o
-+  alto-falante: nenhuma delas pode tocar o GND.
-+- Mantenha os fios do microfone com menos de 15 cm e longe da antena.
++**Confira antes de ligar**, com a placa desligada e o multímetro em continuidade:
++WS não apita com GND nem com 3,3 V, SD não apita com GND nem com 3,3 V, e VDD não
++apita com GND.
 +
 +Ao ligar, o firmware escuta o microfone por cerca de meio segundo. Se achar, o
-+Muse oferece voz. Se não achar, solta os pinos e segue sem voz.
++Muse oferece voz. Se não achar, solta os pinos e segue sem voz. As respostas a uma
++mensagem de voz aparecem como texto no painel. O menu ainda mostra Volume e
++Alto-falante, que são do SDK e aqui não têm efeito.
 +
-+As respostas a uma nota de voz aparecem como texto no painel. A fala do Muse em
-+voz alta depende das chamadas ao vivo, que são experimentais no SDK
-+(`MUSE_CALLS=1 tools/muse/board.sh build devils-eye`).
++**Alto-falante.** O firmware aceita um MAX98357A, com três pinos próprios em
++"MAX98357A BCLK", "LRC" e "DIN", mas nesta placa os livres que restam (5, 21, 23,
++25, 32 e 33) só existem nas pernas do ESP32. Para quem solda com microscópio: VIN em
++**5 V de fonte separada**, nunca 12 V nem o regulador da placa, GND comum,
++capacitor de 470 µF entre VIN e GND, e alto-falante de 4 a 8 Ω que não toque o
++GND. Ele serviria para bipes e para as chamadas ao vivo, que são experimentais no
++SDK (`MUSE_CALLS=1 tools/muse/board.sh build devils-eye`).
 +
 +### Fita de LED
++
++Só em placa **sem microfone**, porque os dois usam o P24. Desligue "Voice" e ponha 4
++em "LED strip data GPIO". No sketch da IDE do Arduino: `VOZ = false` e
++`FITA_PINO = 4`.
 +
 +| Fita WS2812B | Ligação |
 +| --- | --- |
@@ -5154,8 +5363,8 @@ index 00000000..bf102f3d
 +
 +A placa pode se atualizar a partir dos releases de um repositório **seu** e
 +público no GitHub. Uma vez por dia ela pergunta qual é a versão mais nova. Se
-+houver uma, o display 2 avisa, e um toque no botão de falar instala. Menu deixa
-+para depois.
++houver uma, o display 2 avisa: segurar o botão instala, um toque deixa para
++depois.
 +
 +Para isso o firmware precisa ser compilado com o nome do repositório, em
 +`CONFIG_MUSE_LL_CARDIS_M_UPDATE_REPO`, e assinado com uma chave só sua. A do SDK
@@ -5165,7 +5374,7 @@ index 00000000..bf102f3d
 +| --- | --- |
 +| Nome do release | `vX.Y.Z`, por exemplo `v1.2.0` |
 +| Arquivo do release | `muse-devils-eye.bin`, já assinado |
-+| Quando instala (`update` na NVS, ou "Updates" em `idf.py menuconfig`) | 0: só quando pedir, 1: depois de um toque, 2: sozinha entre 3h e 5h |
++| Quando instala (`update` na NVS, ou "Updates" em `idf.py menuconfig`) | 0: só quando pedir, 1: depois de segurar o botão, 2: sozinha entre 3h e 5h |
 +
 +- A placa reinicia, baixa e grava na área livre com a porcentagem no display 2, e
 +  reinicia na versão nova. Ela fica alguns minutos fora do ar.
@@ -5191,15 +5400,16 @@ index 00000000..bf102f3d
 +   `http://192.168.4.1`.
 +3. O display mostra "Pronto", a placa reinicia e passa para a tela de parear.
 +
-+Os QR codes se alternam sozinhos. Um toque no botão de falar passa para o
-+próximo e o segura por um minuto. Depois deles aparecem o nome e a senha da rede,
++Os QR codes se alternam sozinhos. Um toque no botão passa para o próximo e o
++segura por um minuto. Depois deles aparecem o nome e a senha da rede,
 +para digitar.
 +
 +**Trocar o código**, por exemplo depois de revogar o antigo: na tela "Parear",
-+segure qualquer um dos botões por 5 segundos. Se a placa ainda estiver pareada,
++segure o botão por 5 segundos. Se a placa ainda estiver pareada,
 +os primeiros 5 segundos apagam o pareamento, e outros 5, depois do reinício,
-+abrem o assistente. O código antigo só sai quando o novo chega. Para desistir,
-+toque no botão de menu, ou espere 10 minutos.
++abrem o assistente. Com voz e pareada, apague antes o pareamento pelo menu. O
++código antigo só sai quando o novo chega. Para desistir, segure o botão um
++instante, ou espere 10 minutos.
 +
 +**Segurança.** A rede tem senha sorteada a cada vez, que só aparece no display, e
 +aceita um aparelho. Ela não tem internet e existe só durante a configuração. A
@@ -5216,15 +5426,15 @@ index 00000000..bf102f3d
 +   dispositivos da comunidade.
 +2. Em **Dispositivos**, toque em adicionar e escolha o nome que aparece no
 +   painel.
-+3. Quando a placa mostrar "Parear agora?", aperte o botão de falar, ou una os
-+   dois furos do KEY1 por um instante. É a prova de que quem pareia está junto da
++3. Quando a placa mostrar "Parear agora?", dê um toque no botão, ou una os dois
++   furos do S1 por um instante. É a prova de que quem pareia está junto da
 +   placa, por isso não existe um comando que faça isso pela serial.
 +4. Escolha o Wi-Fi no app. A rede precisa ser de 2,4 GHz.
 +
 +Depois disso a placa reconecta sozinha ao Wi-Fi e ao Muse.
 +
-+Para parear de novo, segure o botão de menu por 5 segundos ou mande
-+`>setup.reset` pela serial. O token fica.
++Para parear de novo, escolha **Refazer pareamento** no menu ou mande `>setup.reset`
++pela serial. O token fica.
 +
 +## Comandos
 +
@@ -5237,8 +5447,8 @@ index 00000000..bf102f3d
 +| `panel.status` | informa rede, sinal, memória, tempo ligado e versão |
 +| `avatar.set_expression` | feliz, atento, pensando, falando, chateado ou tchau |
 +| `avatar.set_source` | escolhe o avatar |
-+| `strip.set` | fita: apagada, fixa, respirando, arco-íris ou cometa |
-+| `update.check` | procura uma versão mais nova; instalar espera o toque no botão |
++| `strip.set` | fita, se houver: apagada, fixa, respirando, arco-íris ou cometa |
++| `update.check` | procura uma versão mais nova; instalar espera o botão |
 +| `display.draw_url`, `display.draw_file` | mostra uma imagem no lugar do avatar |
 +| `device.discover` | procura aparelhos na rede de casa |
 +
@@ -5282,15 +5492,15 @@ index 00000000..bf102f3d
 +| Só o display 1 acende | solda do CS do display 2 no P20 |
 +| Chuvisco ou cores erradas | baixe "Display clock" para 20 MHz, encurte os fios |
 +| Vermelho e azul trocados no `>panel.test` | anote e avise: o painel é de outro lote |
-+| "A tensão caiu" | fonte de 12 V, 1 A ou mais, cabo curto, fita e amplificador em fonte própria |
++| "A tensão caiu" | fonte de 12 V, 1 A ou mais, cabo curto, fita em fonte própria |
 +| A página da configuração não abre | confira se o celular continua na rede `Muse-XXXX`, desligue os dados móveis por um instante e vá a `http://192.168.4.1` |
 +| "A rede de configuração não abriu" | desligue e ligue; se repetir, use a serial e envie o log |
 +| O app encontra a placa, mas recusa o pareamento | token revogado, ou talvez de outra conta: segure o botão 5 segundos na tela "Parear" e cole outro |
 +| O app não encontra a placa | permita dispositivos da comunidade, ligue o Bluetooth, fique a menos de 2 m |
 +| "Sem Wi-Fi" que não passa | rede de 2,4 GHz, senha, distância do roteador |
 +| Hora errada ou `--:--` | espere a conexão, confira o fuso, veja se a rede bloqueia SNTP |
-+| `voice` aparece `false` com microfone ligado | VDD em 3V3, L/R no GND, pinos 18, 32 e 21, religue a placa |
-+| Som com estalos | capacitor de 470 µF, fonte separada, GND comum |
++| `voice` aparece `false` com microfone ligado | VDD em 3,3 V, L/R no GND, SCK no P24, WS no Q3, SD no LED1, solda do Q3 e do LED1; religue a placa |
++| O botão não responde | o log mostra `talk key: press` ao apertar? Se não, meça a perna sozinha do Q2: 3,3 V com o botão solto, perto de 0 V apertado |
 +| "Não atualizou" | o display diz o motivo. Assinatura inválida: a versão foi assinada com outra chave |
 +| `update_problem` em `>update?` | internet, ou o último release não se chama `vX.Y.Z` |
 +| A fita não acende | ponta de entrada da fita, GND comum, ordem das cores |
@@ -5735,7 +5945,7 @@ index 00000000..2a9665ec
 +}
 diff --git a/esp32/main/cardis_setup.html b/esp32/main/cardis_setup.html
 new file mode 100644
-index 00000000..b3ce808b
+index 00000000..e3f61a90
 --- /dev/null
 +++ b/esp32/main/cardis_setup.html
 @@ -0,0 +1,109 @@
@@ -5787,10 +5997,10 @@ index 00000000..b3ce808b
 +<li>Volte o celular para a sua rede Wi-Fi normal e ligue o Bluetooth.</li>
 +<li>No aplicativo Muse, abra <b>Ajustes</b>, <b>Dispositivos</b>, <b>Modo desenvolvedor</b> e permita dispositivos da comunidade.</li>
 +<li>Toque em <b>+</b> e escolha <b id="gadget"></b>.</li>
-+<li>Quando a placa perguntar, confirme nela pelo botão de falar, o <b>KEY1</b>.</li>
++<li>Quando a placa perguntar, dê um toque no botão dela.</li>
 +<li>Escolha a sua rede Wi-Fi. Ela precisa ser de 2,4 GHz.</li>
 +</ol>
-+<p class="dim">Se o aplicativo recusar o código, segure um botão da placa por 5 segundos na tela Parear para colar outro.</p>
++<p class="dim">Se o aplicativo recusar o código, segure o botão da placa por 5 segundos na tela Parear para colar outro.</p>
 +</section>
 +<noscript><p>Abra http://192.168.4.1 em um navegador com JavaScript.</p></noscript>
 +</main>
@@ -7483,10 +7693,10 @@ index 00000000..f17c33d6
 +    unittest.main()
 diff --git a/esp32/tests/test_ll_cardis_m.py b/esp32/tests/test_ll_cardis_m.py
 new file mode 100644
-index 00000000..c30e4782
+index 00000000..a982fce1
 --- /dev/null
 +++ b/esp32/tests/test_ll_cardis_m.py
-@@ -0,0 +1,410 @@
+@@ -0,0 +1,459 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -7571,6 +7781,38 @@ index 00000000..c30e4782
 +int main(void) { return 0; }
 +"""
 +
++BUTTON = r"""
++#include <assert.h>
++#include <stdio.h>
++#include "cardis_button.h"
++/* Polled every 20 ms from the press at 1 s to its release `ms` later, and a while after: what came, in order. */
++static cb_button_t b;
++static int press(int ms, cb_event_t out[4])
++{
++    int n = 0;
++    for (int t = 0; t <= 2000; t += 20) {
++        cb_event_t e = cb_poll(&b, t == 0, t == ms, (1000 + t) * 1000LL);
++        if (e != CB_NONE) { assert(n < 4); out[n++] = e; }
++    }
++    return n;
++}
++int main(void)
++{
++    cb_event_t e[4];
++    for (int t = 0; t < 1000; t += 20) assert(cb_poll(&b, false, false, t * 1000LL) == CB_NONE);
++    assert(press(20, e) == 1 && e[0] == CB_TAP);
++    assert(press(CB_HOLD_MS - 10, e) == 1 && e[0] == CB_TAP);
++    assert(press(300, e) == 2 && e[0] == CB_HOLD && e[1] == CB_LET_GO);
++    assert(press(1500, e) == 2 && e[0] == CB_HOLD && e[1] == CB_LET_GO);
++    assert(press(20, e) == 1 && e[0] == CB_TAP);
++    /* Both edges in one poll are a tap, and a release with no press before it (a key held at power-on) is nothing. */
++    assert(cb_poll(&b, true, true, 9000000) == CB_TAP);
++    assert(cb_poll(&b, false, true, 9100000) == CB_NONE);
++    puts("ok");
++    return 0;
++}
++"""
++
 +CONFIG = r"""
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -7609,7 +7851,8 @@ index 00000000..c30e4782
 +        if (cardis_config()->talk != 22) return 1;
 +    }
 +    const cardis_config_t *c = cardis_config();
-+    printf("%d %d %d %d %d %d|%d %d %d %d|%d %d %d|%d %d\n", c->cs2, c->strip, c->backlight, c->talk, c->menu, c->mic_ws,
++    printf("%d %d %d %d %d %d.%d.%d %d.%d.%d|%d %d %d %d|%d %d %d|%d %d\n", c->cs2, c->strip, c->backlight, c->talk, c->menu,
++           c->mic_bclk, c->mic_ws, c->mic_sd, c->spk_bclk, c->spk_ws, c->spk_din,
 +           c->mirrored, c->swap, c->turn1, c->turn2, c->leds, c->order, c->max_ma, c->utc_min, cardis_pins_ok(c));
 +    return 0;
 +}
@@ -7733,9 +7976,9 @@ index 00000000..c30e4782
 +}
 +
 +DEFAULTS = {
-+    "CS2_GPIO": 13, "BACKLIGHT_GPIO": -1, "TALK_GPIO": 22, "MENU_GPIO": 19, "STRIP": 1, "STRIP_GPIO": 4, "STRIP_LEDS": 30,
-+    "STRIP_MAX_MA": 500, "VOICE": 1, "MIC_BCLK_GPIO": 18, "MIC_WS_GPIO": 32, "MIC_SD_GPIO": 21, "SPK_BCLK_GPIO": 33,
-+    "SPK_WS_GPIO": 23, "SPK_DIN_GPIO": 25, "AMP_SD_GPIO": -1, "ROTATION_1": 0, "ROTATION_2": 0, "UTC_OFFSET_MIN": -180,
++    "CS2_GPIO": 13, "BACKLIGHT_GPIO": -1, "TALK_GPIO": 22, "MENU_GPIO": -1, "STRIP": 1, "STRIP_GPIO": -1, "STRIP_LEDS": 30,
++    "STRIP_MAX_MA": 500, "VOICE": 1, "MIC_BCLK_GPIO": 4, "MIC_WS_GPIO": 19, "MIC_SD_GPIO": 18, "SPK_BCLK_GPIO": -1,
++    "SPK_WS_GPIO": -1, "SPK_DIN_GPIO": -1, "AMP_SD_GPIO": -1, "ROTATION_1": 0, "ROTATION_2": 0, "UTC_OFFSET_MIN": -180,
 +    "UPDATE_MODE": 1,
 +}
 +
@@ -7764,13 +8007,23 @@ index 00000000..c30e4782
 +        self.assertEqual(built.returncode, 0, built.stderr)
 +        self.assertEqual(subprocess.run([str(self.tmp / "out")], capture_output=True, text=True, timeout=60).stdout, "ok\n")
 +
++    def test_one_button_is_tapped_or_held(self) -> None:
++        built = self.cc(BUTTON)
++        self.assertEqual(built.returncode, 0, built.stderr)
++        self.assertEqual(subprocess.run([str(self.tmp / "out")], capture_output=True, text=True, timeout=60).stdout, "ok\n")
++
 +    def test_only_free_pins_build_and_each_once(self) -> None:
 +        self.assertEqual(self.cc(PINS, *defines()).returncode, 0)
-+        self.assertEqual(self.cc(PINS, *defines(BACKLIGHT_GPIO=32, MIC_WS_GPIO=5)).returncode, 0)
++        for change in ({"BACKLIGHT_GPIO": 32, "MIC_WS_GPIO": 5}, {"VOICE": 0, "STRIP_GPIO": 4, "MENU_GPIO": 19},
++                       {"SPK_BCLK_GPIO": 32, "SPK_WS_GPIO": 33, "SPK_DIN_GPIO": 21, "AMP_SD_GPIO": 5}):
++            with self.subTest(change):
++                built = self.cc(PINS, *defines(**change))
++                self.assertEqual(built.returncode, 0, built.stderr)
 +        for change, why in (({"CS2_GPIO": 12}, "free pins"), ({"TALK_GPIO": 16}, "free pins"),
 +                            ({"STRIP_GPIO": 6}, "free pins"), ({"MENU_GPIO": 0}, "free pins"),
-+                            ({"BACKLIGHT_GPIO": 32}, "already in use"), ({"AMP_SD_GPIO": 4}, "already in use"),
-+                            ({"MIC_SD_GPIO": 13}, "already in use"), ({"SPK_DIN_GPIO": 27}, "free pins")):
++                            ({"MENU_GPIO": 19}, "already in use"), ({"STRIP_GPIO": 4}, "already in use"),
++                            ({"MIC_SD_GPIO": 13}, "already in use"), ({"SPK_DIN_GPIO": 27}, "free pins"),
++                            ({"SPK_DIN_GPIO": 32}, "all three"), ({"MIC_SD_GPIO": -1}, "microphone's pins")):
 +            with self.subTest(change):
 +                built = self.cc(PINS, *defines(**change))
 +                self.assertNotEqual(built.returncode, 0)
@@ -7783,30 +8036,36 @@ index 00000000..c30e4782
 +        def config(*nvs: str) -> str:
 +            return subprocess.run([str(self.tmp / "out"), *nvs], capture_output=True, text=True, timeout=60,
 +                                  check=True).stdout.strip()
-+        usual = "13 4 -1 22 19 32|0 0 0 0|30 0 500|-180 1"
++        mic, rest = "4.19.18 -1.-1.-1", "0 0 0 0|30 0 500|-180 1"
++        usual = f"13 -1 -1 22 -1 {mic}|{rest}"
 +        self.assertEqual(config("none"), usual)
 +        self.assertEqual(config("other=1"), usual)
-+        self.assertEqual(config("early", "talk=5"), "13 4 -1 5 19 32|0 0 0 0|30 0 500|-180 1")   # read once NVS starts
-+        self.assertEqual(config("backlight=33", "spk_bclk=22", "talk=5", "mirrored=1", "swap=1", "turn1=2", "turn2=3", "leds=144",
-+                                "order=2", "max_ma=2000", "utc_min=60"), "13 4 33 5 19 32|1 1 2 3|144 2 2000|60 1")
-+        self.assertEqual(config("strip=-1"), "13 -1 -1 22 19 32|0 0 0 0|30 0 500|-180 1")
++        self.assertEqual(config("early", "talk=5"), f"13 -1 -1 5 -1 {mic}|{rest}")   # read once NVS starts
++        self.assertEqual(config("backlight=33", "talk=5", "mirrored=1", "swap=1", "turn1=2", "turn2=3", "leds=144", "order=2",
++                                "max_ma=2000", "utc_min=60"), f"13 -1 33 5 -1 {mic}|1 1 2 3|144 2 2000|60 1")
 +        # Out of range: that one stays. A pin that isn't free, or used twice: all of them do, and nothing else.
 +        self.assertEqual(config("leds=0", "max_ma=99999", "utc_min=5000", "turn1=4", "talk=99", "order=1"),
-+                         "13 4 -1 22 19 32|0 0 0 0|30 1 500|-180 1")
-+        for pin in ("talk=12", "talk=16", "menu=1", "strip=6", "backlight=32", "mic_ws=13", "cs2=27"):
++                         f"13 -1 -1 22 -1 {mic}|0 0 0 0|30 1 500|-180 1")
++        for pin in ("talk=12", "talk=16", "menu=1", "strip=6", "strip=4", "menu=19", "mic_ws=13", "cs2=27", "spk_din=32"):
 +            with self.subTest(pin):
-+                self.assertEqual(config(pin, "menu=5" if pin != "menu=1" else "cs2=13", "leds=60"),
-+                                 "13 4 -1 22 19 32|0 0 0 0|60 0 500|-180 1")
-+        # Without voice its pins are the owner's.
-+        self.assertEqual(config("voice=0", "strip=19", "menu=25"), "13 19 -1 22 25 -1|0 0 0 0|30 0 500|-180 1")
-+        self.assertEqual(config("voice=0", "strip=6"), "13 4 -1 22 19 -1|0 0 0 0|30 0 500|-180 1")
-+        # A unit the first installer set up has all of its pins there: the buttons move to KEY1 and KEY2, the rest stays.
-+        first = ("cs2=13", "talk=32", "menu=33", "mic_bclk=18", "mic_ws=19", "mic_sd=21", "spk_bclk=22", "spk_ws=23",
-+                 "spk_din=25", "amp_sd=-1", "voice=1", "leds=60")
-+        self.assertEqual(config(*first), "13 4 -1 22 19 32|0 0 0 0|60 0 500|-180 1")
-+        # One with any of them chosen keeps them all.
-+        self.assertEqual(config(*(a.replace("talk=32", "talk=5") for a in first)), "13 4 -1 5 33 19|0 0 0 0|60 0 500|-180 1")
-+        self.assertEqual(config("voice=0", "talk=32", "menu=33"), "13 4 -1 32 33 -1|0 0 0 0|30 0 500|-180 1")
++                self.assertEqual(config(pin, "backlight=5", "leds=60"), f"13 -1 -1 22 -1 {mic}|0 0 0 0|60 0 500|-180 1")
++        # An amplifier, for who has pins to give it: all three of its own.
++        self.assertEqual(config("spk_bclk=32", "spk_ws=33", "spk_din=21"), f"13 -1 -1 22 -1 4.19.18 32.33.21|{rest}")
++        # Without voice its pins are the owner's: a strip on P24 and a second button on S2.
++        none = "-1.-1.-1 -1.-1.-1"
++        self.assertEqual(config("voice=0", "strip=4", "menu=19"), f"13 4 -1 22 19 {none}|{rest}")
++        self.assertEqual(config("voice=0", "strip=6"), f"13 -1 -1 22 -1 {none}|{rest}")
++        # A unit an earlier installer set up has all of its pins there, voice and buttons where no wire reaches or the
++        # strip on the microphone's pad: today's instead, and the rest of its settings stays.
++        for talk, menu, ws, bclk in ((32, 33, 19, 22), (22, 19, 32, 33)):
++            old = ["cs2=13", "strip=4", "backlight=-1", f"talk={talk}", f"menu={menu}", "mic_bclk=18", f"mic_ws={ws}", "mic_sd=21",
++                   f"spk_bclk={bclk}", "spk_ws=23", "spk_din=25", "amp_sd=-1", "voice=1", "leds=60"]
++            with self.subTest(old):
++                self.assertEqual(config(*old), f"13 -1 -1 22 -1 {mic}|0 0 0 0|60 0 500|-180 1")
++                # One with any of them chosen keeps them all.
++                own = [a.replace(f"talk={talk}", "talk=5") for a in old]
++                self.assertEqual(config(*own), f"13 4 -1 5 {menu} 18.{ws}.21 {bclk}.23.25|0 0 0 0|60 0 500|-180 1")
++        self.assertEqual(config("voice=0", "strip=4", "talk=32", "menu=33"), f"13 4 -1 32 33 {none}|{rest}")
 +
 +    def run_commands(self, *lines: str) -> list[tuple[object, str]]:
 +        require_cjson(CJSON)
@@ -8050,7 +8309,7 @@ index a835c1fe..59656ead 100755
  [ -n "${paced:-}" ] && esptool="$root/tools/muse/paced_esptool.py"
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/MuseDevilsEye.ino b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/MuseDevilsEye.ino
 new file mode 100644
-index 00000000..dfedf7da
+index 00000000..e819f968
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/MuseDevilsEye.ino
 @@ -0,0 +1,115 @@
@@ -8092,31 +8351,31 @@ index 00000000..dfedf7da
 +const int  GIRO_TELA_2      = 0;
 +const int  LUZ_DE_FUNDO     = -1;     // -1: a luz fica sempre acesa, como sai de fábrica
 +
-+// Botões, cada um entre os dois furos do seu KEY
-+const int  BOTAO_FALAR      = 22;     // KEY1
-+const int  BOTAO_MENU       = 19;     // KEY2
++// Botão, entre os dois furos do S1 (no verso da placa está escrito KEY2). Os furos quadrados têm 12 V.
++const int  BOTAO_FALAR      = 22;     // o S1
++const int  BOTAO_MENU       = -1;     // -1: um botão só, toque ou segurar. 19: um segundo botão no S2 (verso: KEY1), só sem voz
 +
-+// Fita WS2812B: 5 V vindos da FONTE, nunca do regulador da placa
-+const int  FITA_PINO        = 4;      // o pad P24; -1: sem fita
++// Voz opcional: microfone INMP441, em 3,3 V
++const bool VOZ              = true;   // sem o microfone ligado pode ficar true; false libera os pinos
++const int  MIC_SCK          = 4;      // o pad P24
++const int  MIC_WS           = 19;     // a perna sozinha do Q3
++const int  MIC_SD           = 18;     // o pad do LED1 mais longe do LED2
++const int  SOM_BCLK         = -1;     // amplificador MAX98357A: -1 nos três, porque a placa não tem mais pinos ao alcance
++const int  SOM_LRC          = -1;
++const int  SOM_DIN          = -1;
++const int  SOM_SD           = -1;     // -1: pino SD do amplificador não ligado ao ESP32
++
++// Fita WS2812B: 5 V vindos de FONTE própria, nunca da placa
++const int  FITA_PINO        = -1;     // -1: sem fita. 4 é o pad P24, só com VOZ em false
 +const int  FITA_LEDS        = 30;     // de 1 a 300
 +const int  FITA_ORDEM       = 0;      // 0: GRB (a mais comum)  1: RGB  2: BGR
 +const int  FITA_LIMITE_MA   = 500;    // o Muse baixa o brilho para não passar disto
-+
-+// Voz opcional: microfone INMP441 e amplificador MAX98357A. Estes pinos só existem nas pernas do ESP32, sem furo na placa.
-+const bool VOZ              = true;   // sem as peças ligadas pode ficar true; false libera os pinos
-+const int  MIC_SCK          = 18;
-+const int  MIC_WS           = 32;
-+const int  MIC_SD           = 21;
-+const int  SOM_BCLK         = 33;
-+const int  SOM_LRC          = 23;
-+const int  SOM_DIN          = 25;
-+const int  SOM_SD           = -1;     // -1: pino SD do amplificador não ligado ao ESP32
 +
 +// Fuso horário, em minutos: Brasília é -180
 +const int  FUSO_MINUTOS     = -180;
 +
 +// Atualizações pela internet, dos releases do seu repositório no GitHub:
-+// 0: só quando você pedir   1: avisa no display e espera o botão de falar   2: instala sozinha às 3h
++// 0: só quando você pedir   1: avisa no display e espera o botão   2: instala sozinha às 3h
 +const int  ATUALIZACAO      = 1;
 +
 +// true: apaga tudo ao instalar (pareamento, Wi-Fi, token, avatares) e começa do zero
@@ -8153,9 +8412,9 @@ index 00000000..dfedf7da
 +// Um ajuste impossível para aqui, na compilação, e não na placa.
 +static_assert(pinosLivres(AJUSTES), "Ha um pino que esta placa nao tem livre. Use 4, 5, 13, 18, 19, 21, 22, 23, 25, 32 ou 33.");
 +static_assert(pinosSemRepeticao(AJUSTES), "O mesmo pino esta em dois ajustes.");
-+static_assert(CS_TELA_2 >= 0 && BOTAO_FALAR >= 0 && BOTAO_MENU >= 0, "CS_TELA_2 e os dois botoes precisam de um pino.");
-+static_assert(!VOZ || (MIC_SCK >= 0 && MIC_WS >= 0 && MIC_SD >= 0 && SOM_BCLK >= 0 && SOM_LRC >= 0 && SOM_DIN >= 0),
-+              "Com VOZ em true, so SOM_SD pode ser -1.");
++static_assert(CS_TELA_2 >= 0 && BOTAO_FALAR >= 0, "CS_TELA_2 e BOTAO_FALAR precisam de um pino.");
++static_assert(!VOZ || (MIC_SCK >= 0 && MIC_WS >= 0 && MIC_SD >= 0), "Com VOZ em true, o microfone precisa dos tres pinos.");
++static_assert((SOM_BCLK < 0) == (SOM_DIN < 0) && (SOM_LRC < 0) == (SOM_DIN < 0), "O amplificador precisa dos tres pinos, ou -1 nos tres.");
 +static_assert(GIRO_TELA_1 >= 0 && GIRO_TELA_1 <= 3 && GIRO_TELA_2 >= 0 && GIRO_TELA_2 <= 3, "Os giros vao de 0 a 3.");
 +static_assert(FITA_LEDS >= 1 && FITA_LEDS <= 300, "FITA_LEDS vai de 1 a 300.");
 +static_assert(FITA_ORDEM >= 0 && FITA_ORDEM <= 2, "FITA_ORDEM e 0, 1 ou 2.");
@@ -8850,10 +9109,10 @@ index 00000000..36c73344
 +void telaMostrar(uint16_t cor, int por_cento, const char *cima, const char *meio);
 diff --git a/esp32/tools/muse/devils_eye_arduino/README.md b/esp32/tools/muse/devils_eye_arduino/README.md
 new file mode 100644
-index 00000000..d4e3ec9e
+index 00000000..79f8bdc5
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/README.md
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,168 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -8916,14 +9175,19 @@ index 00000000..d4e3ec9e
 +
 +## 3. Ajustar, se quiser
 +
-+No alto do `.ino` ficam os pinos, a fita, os botões, o fuso horário e o giro dos
-+displays. Os valores que vêm nele são os do README da placa. Um pino proibido ou
++No alto do `.ino` ficam o botão, os pinos do microfone e da fita, o fuso horário e
++o giro dos displays. Os valores que vêm nele são os do README da placa. Um pino proibido ou
 +repetido é recusado já na compilação.
 +
 +- **Sem a modificação do CS do display 2:** ponha `TELAS_ESPELHADAS = true`.
-+- **Botões:** cada um vai entre os dois furos do seu KEY. KEY1 é o de falar e
-+  KEY2 o de menu. Para trocar um pelo outro, troque os números 22 e 19. Antes de
-+  soldar, faça a conferência do README da placa, seção "Botões".
++- **Botão:** um só, entre os dois furos do S1 (no verso está escrito KEY2). Toque
++  curto abre e desce o menu, segurar fala ou escolhe. O furo quadrado tem 12 V: ele
++  só pode encostar no redondo ao lado.
++- **Microfone INMP441:** SCK no P24, WS na perna sozinha do Q3, SD no pad do LED1
++  mais longe do LED2, VDD no 3.3V, GND e L/R no GND. O README da placa mostra os
++  cuidados, na seção "Voz".
++- **Fita de LED no lugar do microfone:** `VOZ = false` e `FITA_PINO = 4`.
++- **Dois botões, sem microfone:** `VOZ = false` e `BOTAO_MENU = 19`, no S2.
 +
 +## 4. Gravar
 +
@@ -8951,8 +9215,8 @@ index 00000000..d4e3ec9e
 +3. No app Muse, em **Ajustes, Dispositivos, Modo desenvolvedor**, permita
 +   dispositivos da comunidade. Depois toque em adicionar e escolha o nome que
 +   aparece no painel.
-+4. Quando a placa mostrar "Parear agora?", aperte o botão de falar, ou una os dois
-+   furos do KEY1 por um instante.
++4. Quando a placa mostrar "Parear agora?", dê um toque no botão, ou una os dois
++   furos do S1 por um instante.
 +5. Escolha uma rede Wi-Fi de 2,4 GHz no app.
 +
 +Prefere o cabo? No Monitor Serial, com 115200 e **Nova linha**, mande
@@ -8970,7 +9234,7 @@ index 00000000..d4e3ec9e
 +| Valor | Efeito |
 +| --- | --- |
 +| 0 | só procura quando você pedir |
-+| 1 | avisa no display e espera um toque no botão de falar (padrão) |
++| 1 | avisa no display: segurar o botão instala, um toque deixa para depois (padrão) |
 +| 2 | instala sozinha entre 3h e 5h |
 +
 +Para procurar na hora, peça ao Muse ou mande `>update.check` no Monitor Serial.

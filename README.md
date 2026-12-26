@@ -94,11 +94,11 @@ O display 2 mostra dois QR codes. O primeiro abre o site em que você pega o seu
 ## Publicar uma versão nova
 
 1. Faça a mudança, por exemplo trocando os arquivos de `muse/`, e escreva em `NOVIDADES.md` o que mudou.
-2. Edite `versao.txt` com um número maior, como `1.4.0`, e salve com **Commit changes**.
+2. Edite `versao.txt` com um número maior, como `1.5.0`, e salve com **Commit changes**.
 
 O resto é automático. A placa avisa em até um dia. Para não esperar, peça ao Muse que procure uma atualização, ou mande `>update.check` no Monitor Serial.
 
-Para testar o caminho inteiro sem mudar nada, publique `1.3.2` e veja a placa se atualizar.
+Para testar o caminho inteiro sem mudar nada, publique `1.4.1` e veja a placa se atualizar.
 
 ## Se algo der errado no Actions
 

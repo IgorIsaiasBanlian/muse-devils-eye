@@ -1,5 +1,5 @@
-- Os botões agora são os pads KEY1 (falar) e KEY2 (menu) da placa. O P24 fica livre para a fita de LED. Uma placa já instalada muda sozinha.
-- Primeira configuração pelo celular, sem computador: o display 2 mostra dois QR codes, um para pegar o código do Muse e outro para entrar na rede da placa, onde uma página em português recebe o código.
-- Trocar o código sem cabo: na tela Parear, segure um botão por 5 segundos.
-- O aviso do que acontece ao segurar um botão agora aparece no painel mesmo com o menu aberto.
-- Corrige o aviso de queda de tensão: a placa usa fonte de 12 V.
+- Um botão só, no S1 (no verso da placa, KEY2): toque curto abre e desce o menu e confirma o pareamento, segurar fala, escolhe e instala uma atualização.
+- Microfone INMP441 nos pinos que têm ponto de solda: SCK no P24, WS na perna sozinha do Q3, SD no pad do LED1 mais longe do LED2. As respostas aparecem em texto no painel.
+- Corrige os nomes KEY1 e KEY2, que estavam trocados nos textos e na tela.
+- Uma placa instalada com os ajustes de fábrica do sketch passa sozinha para os pinos novos. A fita de LED sai do P24, que agora é do microfone. Quem escolheu os próprios pinos continua com eles.
+- Primeira configuração pelo celular, sem computador, com dois QR codes no display 2.
