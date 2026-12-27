@@ -1,8 +1,20 @@
 # O que o patch muda no SDK
 
 `ll-cardis-m.patch` se aplica sobre o commit de `SDK.txt`. Quase tudo são arquivos
-novos, das duas placas. O que toca em código compartilhado está abaixo, sempre atrás
+novos, das placas. O que toca em código compartilhado está abaixo, sempre atrás
 de uma opção de configuração. Nas outras placas do SDK essas opções ficam desligadas.
+
+## Desde a 1.5.0, para o avatar próprio e a Super Mini
+
+| Arquivo | Mudança | Opção |
+| --- | --- | --- |
+| `avatar/muse_pixel.c` | se há um avatar gravado, ele é desenhado no lugar do original; a paleta passa a ter 32 lugares | `MUSE_AVATAR_FLASH` |
+| `components/muse/muse_flash_avatar.c`, `.h` | novos: o formato, o decodificador e a escolha do quadro | `MUSE_AVATAR_FLASH` |
+| `main/cardis_avatar.c` | novo: os comandos USB da página, sobre `avatar_request.c`, que já é do SDK e não mudou | `MUSE_AVATAR_FLASH` |
+| `main/cardis_wifi.c`, `main/app.c` | novo arquivo e uma chamada: o limite da força do Wi-Fi | só nas placas ESP32-C3 |
+| `components/muse/CMakeLists.txt` | um avatar desenhado em código volta a compilar no T8-C3 | `MUSE_AVATAR_LEAN` |
+| `partitions_lilygo_t8_c3.csv` | a partição `avatar`, de 96 KB, tirada da folga das outras duas | a placa |
+| `tests/test_owner_data.py` | `avatar` entra na lista do que é do dono: um novo pareamento o apaga | |
 
 ## Desde a 1.4.0, para o T8-C3
 

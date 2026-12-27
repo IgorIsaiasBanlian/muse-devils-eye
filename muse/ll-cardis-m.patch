@@ -42,10 +42,27 @@ index a8ff1212..7945aaf5 100644
  | VN ESP32-S3 1.83-inch NV3023 | UI, BOOT push-to-talk, Vol+/Vol- menu, images | `tools/muse/board.sh build vn183` |
  | FoloToy AI Passport (experimental) | UI, push-to-talk with text replies, three-button menu | `tools/muse/board.sh build ai-passport` |
 diff --git a/esp32/avatar/muse_pixel.c b/esp32/avatar/muse_pixel.c
-index c74da38d..1a5f06b5 100644
+index c74da38d..fd6e33ed 100644
 --- a/esp32/avatar/muse_pixel.c
 +++ b/esp32/avatar/muse_pixel.c
-@@ -113,8 +113,17 @@ static uint16_t s_pal_dim[C_COUNT];
+@@ -99,8 +99,14 @@ static rgb_t s_scheme[5];      /* live, blended: f0..f3, acc */
+ static bool s_scheme_init;
+ static uint32_t s_background;
+ void muse_pixel_set_background(uint32_t rgb) {s_background=rgb&0xffffff;}
+-static uint16_t s_pal[C_COUNT];
+-static uint16_t s_pal_dim[C_COUNT];
++#if CONFIG_MUSE_AVATAR_FLASH   /* a character in flash has colours of its own */
++#define PAL_COUNT MUSE_FLASH_AVATAR_COLORS
++_Static_assert(PAL_COUNT >= C_COUNT, "the built-in character's colours fit too");
++#else
++#define PAL_COUNT C_COUNT
++#endif
++static uint16_t s_pal[PAL_COUNT];
++static uint16_t s_pal_dim[PAL_COUNT];
+ 
+ /* The AI Passport (ESP32-C3, no PSRAM) shows Muse still (muse_ui.c): one frame
+  * is drawn, and the buffers only drawing needs (the mask and the tables, 7 KB)
+@@ -113,8 +119,17 @@ static uint16_t s_pal_dim[C_COUNT];
  #define STILL_ONCE 0
  #endif
  
@@ -64,7 +81,7 @@ index c74da38d..1a5f06b5 100644
  static uint8_t *s_mask;
  #else
  static uint8_t s_mask[W * H];
-@@ -142,12 +151,18 @@ static const uint8_t BAYER4[4][4] = {
+@@ -142,12 +157,18 @@ static const uint8_t BAYER4[4][4] = {
  #if STILL_ONCE
  static int16_t *s_pow_dome, *s_pow_base, *s_sqrt;   /* in one block, while drawing */
  #define LUT_COUNT (2 * (POW_LUT_N + 1) + SQRT_LUT_N + 1)
@@ -83,7 +100,7 @@ index c74da38d..1a5f06b5 100644
  static void init_luts(void)
  {
      for (int i = 0; i <= POW_LUT_N; i++) {
-@@ -159,6 +174,7 @@ static void init_luts(void)
+@@ -159,6 +180,7 @@ static void init_luts(void)
          s_sqrt[i] = (int16_t)(sqrtf((float)i / SQRT_LUT_N) * ONE);
      }
  }
@@ -91,7 +108,20 @@ index c74da38d..1a5f06b5 100644
  
  /* a in [0, POW_LUT_MAX_Q] */
  static inline int32_t pow_q(const int16_t *lut, int32_t a)
-@@ -1106,6 +1122,11 @@ void muse_pixel_render(const muse_pose_t *p)
+@@ -1080,6 +1102,12 @@ void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int
+ void muse_pixel_render(const muse_pose_t *p)
+ {
+     static muse_speaking_t speech;
++#if CONFIG_MUSE_AVATAR_FLASH
++    if (muse_flash_avatar_render(p, s_fb, s_pal, s_pal_dim, to565(hex_rgb(s_background)))) {
++        s_scheme_init = false;   /* the built-in colours are set anew when it leaves */
++        return;
++    }
++#endif
+ #if STILL_ONCE
+     static bool s_still;
+     if (s_still) {
+@@ -1106,6 +1134,11 @@ void muse_pixel_render(const muse_pose_t *p)
      s_pow_base = luts + POW_LUT_N + 1;
      s_sqrt = s_pow_base + POW_LUT_N + 1;
      init_luts();
@@ -103,7 +133,7 @@ index c74da38d..1a5f06b5 100644
  #else
      static bool s_luts;
      if (!s_luts) {
-@@ -1382,5 +1403,8 @@ void muse_pixel_render(const muse_pose_t *p)
+@@ -1382,5 +1415,8 @@ void muse_pixel_render(const muse_pose_t *p)
      s_pow_dome = s_pow_base = s_sqrt = NULL;
      s_mask = NULL;
      s_still = true;
@@ -565,20 +595,24 @@ index ae4da805..39cf729c 100644
  
  # A generated sdkconfig from before keeps lwIP's 1440-byte MSS, whose uploads
 diff --git a/esp32/components/muse/CMakeLists.txt b/esp32/components/muse/CMakeLists.txt
-index ceedfc77..a5d2ad93 100644
+index ceedfc77..eb7e2ef6 100644
 --- a/esp32/components/muse/CMakeLists.txt
 +++ b/esp32/components/muse/CMakeLists.txt
-@@ -197,6 +197,9 @@ if(CONFIG_MUSE_ENABLED)
-             set_source_files_properties("../../avatar/muse_pixel.c" PROPERTIES COMPILE_DEFINITIONS
+@@ -198,6 +198,13 @@ if(CONFIG_MUSE_ENABLED)
                                          "MUSE_PIXEL_RING_CACHE=0")
          endif()
-+        if(CONFIG_MUSE_AVATAR_LEAN)
-+            list(APPEND srcs "../../avatar/muse_pixel_luts.c")
-+        endif()
      endif()
++    if(CONFIG_MUSE_AVATAR_LEAN)
++        # A character of your own starts from the default's code, and these are its tables.
++        list(APPEND srcs "../../avatar/muse_pixel_luts.c")
++    endif()
++    if(CONFIG_MUSE_AVATAR_FLASH)
++        list(APPEND srcs "muse_flash_avatar.c")
++    endif()
      if(CONFIG_MUSE_BOARD_WAVESHARE_S3_175C OR CONFIG_MUSE_BOARD_WAVESHARE_S3_175)
          # One driver: the 1.75 differs only in pins (its BSP's) and its PWR key.
-@@ -290,6 +293,16 @@ if(CONFIG_MUSE_ENABLED)
+         list(APPEND srcs "boards/board_waveshare_s3_175c.c" "boards/muse_lcd_bands.c")
+@@ -290,6 +297,16 @@ if(CONFIG_MUSE_ENABLED)
          list(APPEND srcs "boards/board_m5stack_stackchan.c" "boards/stackchan_moves.c")
      elseif(CONFIG_MUSE_BOARD_M5STACK_CORE2)
          list(APPEND srcs "boards/board_m5stack_core2.c")
@@ -596,10 +630,10 @@ index ceedfc77..a5d2ad93 100644
          list(APPEND srcs "boards/board_fnk0104b.c")
      elseif(CONFIG_MUSE_BOARD_GUITION_JC3248W535)
 diff --git a/esp32/components/muse/Kconfig b/esp32/components/muse/Kconfig
-index 9679161b..f3b593e9 100644
+index 9679161b..5c77163b 100644
 --- a/esp32/components/muse/Kconfig
 +++ b/esp32/components/muse/Kconfig
-@@ -44,6 +44,12 @@ menu "Muse"
+@@ -44,6 +44,21 @@ menu "Muse"
              are retained. Allocation failure keeps the original image and retries.
              No phone UI, avatar generation, or pixel-style selection is changed.
  
@@ -609,10 +643,19 @@ index 9679161b..f3b593e9 100644
 +        bool
 +        default y if MUSE_BOARD_LILYGO_T8_C3
 +
++    config MUSE_AVATAR_FLASH
++        bool
++        default y if MUSE_BOARD_LILYGO_T8_C3
++        depends on MUSE_AVATAR_LEAN
++        help
++            A personal character kept as data in an `avatar` partition and
++            played from there, in place of the built-in one, on a board
++            without PSRAM. It is sent over USB (muse_flash_avatar.h).
++
      config MUSE_PIXEL_AVATAR
          bool "Data-only pixel-art personal avatars (experimental)"
          depends on MUSE_AVATAR_SYNC || MUSE_AVATAR_FACE
-@@ -307,6 +313,14 @@ menu "Muse"
+@@ -307,6 +322,14 @@ menu "Muse"
          config MUSE_BOARD_M5STACK_CORE2
              bool "M5Stack Core2 v1.0 (ESP32, touch LCD, touch-strip talk)"
              depends on IDF_TARGET_ESP32
@@ -627,7 +670,7 @@ index 9679161b..f3b593e9 100644
          config MUSE_BOARD_FNK0104B
              bool "Freenove FNK0104B (ESP32-S3, 240x320 touch LCD, ES8311 speaker and mic)"
              depends on IDF_TARGET_ESP32S3
-@@ -468,6 +482,8 @@ menu "Muse"
+@@ -468,6 +491,8 @@ menu "Muse"
          default "m5stack_cores3lite" if MUSE_BOARD_M5STACK_CORES3LITE
          default "m5stack_stackchan" if MUSE_BOARD_M5STACK_STACKCHAN
          default "m5stack_core2" if MUSE_BOARD_M5STACK_CORE2
@@ -636,7 +679,7 @@ index 9679161b..f3b593e9 100644
          default "fnk0104b" if MUSE_BOARD_FNK0104B
          default "guition_jc3248w535" if MUSE_BOARD_GUITION_JC3248W535
          default "waveshare_s3_lcd7" if MUSE_BOARD_WAVESHARE_S3_LCD7
-@@ -573,6 +589,259 @@ menu "Muse"
+@@ -573,6 +598,259 @@ menu "Muse"
              the photo isn't kept once it has gone up. Another camera board
              adds its capture to muse_photo_note.c and to this dependency.
  
@@ -898,10 +941,10 @@ index 9679161b..f3b593e9 100644
          depends on MUSE_BOARD_M5STACK_STACKCHAN && !MUSE_WASM_APPS
 diff --git a/esp32/components/muse/boards/board_ll_cardis_m.c b/esp32/components/muse/boards/board_ll_cardis_m.c
 new file mode 100644
-index 00000000..0b5fac8c
+index 00000000..e968be7b
 --- /dev/null
 +++ b/esp32/components/muse/boards/board_ll_cardis_m.c
-@@ -0,0 +1,677 @@
+@@ -0,0 +1,686 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -975,6 +1018,7 @@ index 00000000..0b5fac8c
 +#include "ll_cardis_m/ll_cardis_m.h"
 +#include "muse_adapter_draw.h"
 +#include "muse_board.h"
++#include "muse_flash_avatar.h"
 +#include "muse_input.h"
 +#include "muse_link.h"
 +#include "muse_mem.h"
@@ -1018,6 +1062,14 @@ index 00000000..0b5fac8c
 +
 +static esp_err_t init(void)
 +{
++#if CONFIG_MUSE_BOARD_LILYGO_T8_C3
++    if (cardis_config()->board) {
++        s_board.name = CARDIS_NAME_MINI;
++    }
++#endif
++#if CONFIG_MUSE_AVATAR_FLASH
++    muse_flash_avatar_init();
++#endif
 +    ESP_RETURN_ON_ERROR(muse_gpio_button_init(&s_talk, CARDIS_TALK), TAG, "talk button");
 +    if (CARDIS_MENU >= 0) {
 +        ESP_RETURN_ON_ERROR(muse_gpio_button_init(&s_menu, CARDIS_MENU), TAG, "menu button");
@@ -1946,6 +1998,46 @@ index 00000000..a3f3ab1b
 +/* Both I2S channels' DMA: 4 buffers of 10 ms. */
 +#define CARDIS_DMA_DESC 4
 +#define CARDIS_DMA_FRAMES 160
+diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_avatar.h b/esp32/components/muse/boards/ll_cardis_m/cardis_avatar.h
+new file mode 100644
+index 00000000..e3671b76
+--- /dev/null
++++ b/esp32/components/muse/boards/ll_cardis_m/cardis_avatar.h
+@@ -0,0 +1,34 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#pragma once
++
++#include <stdbool.h>
++
++/*
++ * The avatar page's side of the USB console (main/cardis_avatar.c). It reads
++ * the paired Muse's own avatar through this gadget's session, and writes a
++ * character to flash (muse_flash_avatar.h):
++ *
++ *   >avatar?                    what is there: room, the pack shown, whether Muse is connected
++ *   >avatar.get=FROM,MOST,PATH  up to MOST bytes of the identity (FROM 0) or of one avatar file
++ *   >avatar.begin=SIZE          then >avatar.data=OFFSET,BASE64 in order, >avatar.commit=CRC32
++ *   >avatar.clear               back to the built-in character
++ *
++ * Each has one "@avatar" line of JSON for an answer; avatar.get's is followed
++ * by "@avatar.data BASE64" lines and "@avatar.end". Whoever holds the cable
++ * holds the gadget; nothing here is offered over the radio.
++ */
++bool cardis_avatar_console(const char *line);
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_button.h b/esp32/components/muse/boards/ll_cardis_m/cardis_button.h
 new file mode 100644
 index 00000000..df62ca61
@@ -2005,10 +2097,10 @@ index 00000000..df62ca61
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c b/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c
 new file mode 100644
-index 00000000..9d32b1f1
+index 00000000..5799ae89
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c
-@@ -0,0 +1,447 @@
+@@ -0,0 +1,453 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2042,6 +2134,7 @@ index 00000000..9d32b1f1
 +#include "esp_timer.h"
 +#include "sdkconfig.h"
 +
++#include "cardis_avatar.h"
 +#include "cardis_setup.h"
 +#include "cardis_strip.h"
 +#include "cardis_ui.h"
@@ -2382,6 +2475,11 @@ index 00000000..9d32b1f1
 +
 +bool cardis_console(const char *line)
 +{
++#if CONFIG_MUSE_AVATAR_FLASH
++    if (cardis_avatar_console(line)) {
++        return true;
++    }
++#endif
 +    cJSON *params = cJSON_CreateObject();
 +    const char *word = NULL;
 +    cJSON *result = NULL;
@@ -2458,10 +2556,10 @@ index 00000000..9d32b1f1
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_config.c b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
 new file mode 100644
-index 00000000..a4e3de2f
+index 00000000..b1a1eb3f
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
-@@ -0,0 +1,261 @@
+@@ -0,0 +1,263 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2574,6 +2672,8 @@ index 00000000..a4e3de2f
 +    { "cs1", &s_config.cs1, 0, CARDIS_GPIO_MAX, true },
 +    { "spi_mhz", &s_config.spi_mhz, 10, 80, false },
 +    { "battery", &s_config.battery, 0, 1, false },
++    { "board", &s_config.board, 0, 1, false },
++    { "wifi_power", &s_config.wifi_power, 0, 84, false },
 +#endif
 +    { "cs2", &s_config.cs2, 0, CARDIS_GPIO_MAX, true },
 +    { "strip", &s_config.strip, -1, CARDIS_GPIO_MAX, true },
@@ -2725,10 +2825,10 @@ index 00000000..a4e3de2f
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_hw.h b/esp32/components/muse/boards/ll_cardis_m/cardis_hw.h
 new file mode 100644
-index 00000000..14f5ed59
+index 00000000..0f170cdd
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_hw.h
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,102 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2768,8 +2868,14 @@ index 00000000..14f5ed59
 + * 18 and 19 are the USB. 20 and 21 reach the other side of the USB-C plug,
 + * where a charger may join them or a computer pull them low, so nothing is on
 + * them unless a unit's owner says so.
++ *
++ * The same build runs an ESP32-C3 Super Mini, whose pins these are too, once
++ * its owner's settings say so (cardis_config_t's `board`). There 8 lights the
++ * blue LED when low, 20 and 21 are ordinary headers, and nothing measures a
++ * battery. Many of them lose the network at full Wi-Fi power: `wifi_power`.
 + */
 +#define CARDIS_NAME "LILYGO T8-C3 Devils Eye"
++#define CARDIS_NAME_MINI "ESP32-C3 Super Mini Devils Eye"
 +#define CARDIS_FREE_PINS \
 +    (1ULL << 1 | 1ULL << 2 | 1ULL << 3 | 1ULL << 4 | 1ULL << 5 | 1ULL << 6 | 1ULL << 7 | 1ULL << 8 | 1ULL << 9 | \
 +     1ULL << 10 | 1ULL << 20 | 1ULL << 21)
@@ -5104,10 +5210,10 @@ index 00000000..ccf64ca0
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
 new file mode 100644
-index 00000000..a86483a9
+index 00000000..1d6e74b6
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,173 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -5225,6 +5331,8 @@ index 00000000..a86483a9
 +    int16_t sck, mosi, dc, rst, cs1;   /* its owner wires the displays too */
 +    int16_t spi_mhz;
 +    int16_t battery;                   /* 1: a cell is connected, so its charge is worth showing */
++    int16_t board;                     /* 1: an ESP32-C3 Super Mini (cardis_hw.h) */
++    int16_t wifi_power;                /* the most Wi-Fi sends with, in quarters of a dBm; 0: what the chip does */
 +#endif
 +    int16_t cs2, strip, backlight, talk, menu;   /* menu -1: one button for both (board_ll_cardis_m.c, one_button) */
 +    int16_t mic_bclk, mic_ws, mic_sd;  /* -1 with voice 0 */
@@ -5251,6 +5359,11 @@ index 00000000..a86483a9
 +#define CARDIS_SPK_WS (cardis_config()->spk_ws)
 +#define CARDIS_SPK_DIN (cardis_config()->spk_din)
 +#define CARDIS_AMP_SD (cardis_config()->amp_sd)
++
++#if CONFIG_MUSE_BOARD_LILYGO_T8_C3
++/* Keeps Wi-Fi within the unit's wifi_power from now on (main/cardis_wifi.c). After the driver's first start, before it connects. */
++void cardis_wifi_limit(void);
++#endif
 +
 +/* The microphone was found at boot. */
 +bool cardis_voice_ready(void);
@@ -5324,6 +5437,614 @@ index 4d02d04d..fe975ec8 100644
      /* How far the device is turned clockwise, in quarters (0-3), once at boot
       * with the display lock held, before the UI is built: the board turns the
       * picture back to upright, with touch, its rim hints and its keys' names.
+diff --git a/esp32/components/muse/muse_flash_avatar.c b/esp32/components/muse/muse_flash_avatar.c
+new file mode 100644
+index 00000000..c1a7190a
+--- /dev/null
++++ b/esp32/components/muse/muse_flash_avatar.c
+@@ -0,0 +1,461 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++/* A personal character read from flash (muse_flash_avatar.h): its decoder, which frame shows when, and its partition. */
++#include "muse_flash_avatar.h"
++
++#include <string.h>
++
++#include "muse_speaking.h"
++
++#define CELLS (MUSE_PX_W * MUSE_PX_H)
++
++/* ---- The pack ---- */
++
++typedef struct {
++    const uint8_t *bytes;
++    const fa_header_t *head;
++    const fa_clip_t *clips;
++    const fa_frame_t *frames;
++    size_t size;
++} pack_t;
++
++static pack_t pack_at(const uint8_t *bytes, size_t size)
++{
++    pack_t p = { .bytes = bytes, .head = (const fa_header_t *)bytes, .size = size };
++    p.clips = (const fa_clip_t *)(bytes + sizeof(fa_header_t));
++    p.frames = (const fa_frame_t *)(p.clips + p.head->clips);
++    return p;
++}
++
++/* Decodes frame n over fb, which already holds the frame it builds on. False: its data isn't whole. */
++static bool decode(const pack_t *p, unsigned n, uint8_t *fb)
++{
++    const uint8_t *in = p->bytes + p->frames[n].offset;
++    const uint8_t *end = p->bytes + (n + 1u < p->head->frames ? p->frames[n + 1].offset : p->size);
++    const unsigned bits = p->head->colors <= 16 ? 4 : 5, colors = p->head->colors;
++    if (!p->frames[n].back) {
++        memset(fb, 0, CELLS);
++    }
++    unsigned at = 0;
++    while (at < CELLS) {
++        if (in >= end) {
++            return false;
++        }
++        unsigned op = *in >> 6, count = (*in & 63) + 1;
++        in++;
++        if (count > CELLS - at) {
++            return false;
++        }
++        switch (op) {
++        case 0:
++            break;
++        case 1:
++            if (in >= end || *in >= colors) {
++                return false;
++            }
++            memset(fb + at, *in++, count);
++            break;
++        case 2:
++            if (at < MUSE_PX_W) {
++                return false;
++            }
++            for (unsigned i = 0; i < count; i++) {   /* up to 64 cells: they never overlap the row above */
++                fb[at + i] = fb[at + i - MUSE_PX_W];
++            }
++            break;
++        default: {
++            if ((size_t)(end - in) < (count * bits + 7) / 8) {
++                return false;
++            }
++            uint32_t window = 0;
++            unsigned have = 0;
++            for (unsigned i = 0; i < count; i++) {
++                if (have < bits) {
++                    window |= (uint32_t)*in++ << have;
++                    have += 8;
++                }
++                uint8_t c = window & ((1u << bits) - 1);
++                window >>= bits;
++                have -= bits;
++                if (c >= colors) {
++                    return false;
++                }
++                fb[at + i] = c;
++            }
++            break;
++        }
++        }
++        at += count;
++    }
++    return in == end;
++}
++
++/* Shows frame n on fb, which holds frame `shown` (-1: none). */
++static bool show(const pack_t *p, int n, int shown, uint8_t *fb)
++{
++    uint16_t chain[FA_CHAIN_MAX];
++    unsigned left = 0;
++    for (int f = n; f != shown; f -= p->frames[f].back) {
++        if (left == FA_CHAIN_MAX) {
++            return false;
++        }
++        chain[left++] = (uint16_t)f;
++        if (!p->frames[f].back) {
++            break;
++        }
++    }
++    while (left) {
++        if (!decode(p, chain[--left], fb)) {
++            return false;
++        }
++    }
++    return true;
++}
++
++const char *fa_check(const uint8_t *bytes, size_t size, uint8_t *scratch)
++{
++    if (size < sizeof(fa_header_t) + sizeof(fa_clip_t) + sizeof(fa_frame_t)) {
++        return "too short";
++    }
++    const pack_t p = pack_at(bytes, size);
++    const fa_header_t *h = p.head;
++    if (h->size != size || h->width != MUSE_PX_W || h->height != MUSE_PX_H || h->colors < 2 || h->colors > FA_COLORS_MAX ||
++        !h->clips || h->clips > FA_CLIPS_MAX || !h->frames || h->frames > FA_FRAMES_MAX) {
++        return "bad header";
++    }
++    size_t data = sizeof(*h) + h->clips * sizeof(fa_clip_t) + h->frames * sizeof(fa_frame_t);
++    if (data >= size) {
++        return "too short";
++    }
++    if (h->play[FA_IDLE][0] == FA_NONE) {
++        return "no idle clip";
++    }
++    for (int s = 0; s < FA_STATES; s++) {
++        bool over = false;
++        for (int v = 0; v < FA_VARIANTS; v++) {
++            over |= h->play[s][v] == FA_NONE;
++            if (over ? h->play[s][v] != FA_NONE : h->play[s][v] >= h->clips) {
++                return "bad state list";
++            }
++        }
++    }
++    for (unsigned c = 0; c < h->clips; c++) {
++        const fa_clip_t *k = &p.clips[c];
++        if (!k->frames || k->first + k->frames > h->frames || k->kind >= FA_KINDS || !k->looks || k->frames % k->looks ||
++            (k->looks > 1) != (k->kind == FA_MOUTH || k->kind == FA_LEVEL)) {
++            return "bad clip";
++        }
++    }
++    for (unsigned f = 0; f < h->frames; f++) {
++        const fa_frame_t *r = &p.frames[f];
++        size_t end = f + 1u < h->frames ? p.frames[f + 1].offset : size;
++        if (r->offset < data || r->offset >= end || end > size || r->ms < 20 || r->back > f) {
++            return "bad frame";
++        }
++    }
++    /* Every frame, on the one it builds on: what the screen will ask for can't fail then. */
++    for (unsigned f = 0; f < h->frames; f++) {
++        if (!show(&p, (int)f, p.frames[f].back == 1 ? (int)f - 1 : -1, scratch)) {
++            return "bad picture";
++        }
++    }
++    return NULL;
++}
++
++/* ---- Which frame ---- */
++
++static struct {
++    int state;                  /* fa_state_t, -1: none yet */
++    unsigned variant;
++    float since;                /* the pose's clock when this clip's round began */
++    int shown;                  /* the frame on the grid, -1: none of the pack's */
++    muse_speaking_t speech;
++    float last_t;
++} s_play = { .state = -1, .shown = -1 };
++
++static fa_state_t state_of(const muse_pose_t *p)
++{
++    switch (p->mode) {
++    case MUSE_MODE_BOOT:      return FA_BOOT;
++    case MUSE_MODE_LISTENING: return FA_LISTENING;
++    case MUSE_MODE_THINKING:  return p->working > 0.5f ? FA_WORKING : FA_THINKING;
++    case MUSE_MODE_SPEAKING:  return FA_SPEAKING;
++    case MUSE_MODE_ERROR:     return FA_ERROR;
++    case MUSE_MODE_OFF:       return FA_OFF;
++    default:                  return p->happy > 0.01f ? FA_HAPPY : FA_IDLE;
++    }
++}
++
++/* A state the pack has no clip for borrows one, as the pixel packs' do (protocols/PIXEL_AVATAR.md). */
++static fa_state_t playable(const fa_header_t *h, fa_state_t s)
++{
++    if (h->play[s][0] == FA_NONE && s == FA_THINKING) {
++        s = FA_WORKING;
++    } else if (h->play[s][0] == FA_NONE && s == FA_WORKING) {
++        s = FA_THINKING;
++    }
++    return h->play[s][0] == FA_NONE ? FA_IDLE : s;
++}
++
++static unsigned variants(const fa_header_t *h, fa_state_t s)
++{
++    unsigned n = 0;
++    while (n < FA_VARIANTS && h->play[s][n] != FA_NONE) {
++        n++;
++    }
++    return n;
++}
++
++static unsigned step_ms(const pack_t *p, const fa_clip_t *k, unsigned step)
++{
++    return p->frames[k->first + step * k->looks].ms;
++}
++
++static int frame_for(const pack_t *p, const muse_pose_t *pose)
++{
++    float dt = s_play.last_t > 0 ? pose->t - s_play.last_t : 0.04f;
++    s_play.last_t = pose->t;
++    bool speaking = pose->mode == MUSE_MODE_SPEAKING;
++    muse_speaking_update(&s_play.speech, speaking, dt, pose->mode_t, pose->level);
++
++    fa_state_t s = playable(p->head, state_of(pose));
++    if ((int)s != s_play.state) {
++        s_play.state = s;
++        s_play.variant = 0;
++        s_play.since = pose->t;
++    }
++    const fa_clip_t *k = &p->clips[p->head->play[s][s_play.variant]];
++    unsigned steps = k->frames / k->looks, step = 0;
++    int left = (int)((pose->t - s_play.since) * 1000.0f);
++    while (left >= (int)step_ms(p, k, step)) {
++        left -= (int)step_ms(p, k, step);
++        if (++step < steps) {
++            continue;
++        }
++        if (k->kind == FA_HOLD) {
++            step = steps - 1;
++            break;
++        }
++        s_play.variant = (s_play.variant + 1) % variants(p->head, s);
++        k = &p->clips[p->head->play[s][s_play.variant]];
++        steps = k->frames / k->looks;
++        step = 0;
++        if (left > 5000) {
++            left = 0;           /* the drawing had stopped: no catching up */
++        }
++        s_play.since = pose->t - left / 1000.0f;
++    }
++    unsigned look = 0;
++    if (k->looks > 1) {
++        /* A reply without sound still moves its mouth, less (avatar/muse_pixel.c's rhythm). */
++        float open = k->kind == FA_MOUTH ? s_play.speech.mouth * (s_play.speech.heard_voice ? 1.3f : 1.0f) : pose->level * 1.6f;
++        int n = (int)(open * k->looks);
++        look = n < 0 ? 0 : n >= k->looks ? k->looks - 1u : (unsigned)n;
++    }
++    return (int)(k->first + step * k->looks + look);
++}
++
++/* ---- Its partition ---- */
++
++#ifdef ESP_PLATFORM
++_Static_assert(FA_COLORS_MAX == MUSE_FLASH_AVATAR_COLORS, "the renderer's palette holds a pack's");
++
++#include <stdlib.h>
++
++#include "esp_log.h"
++#include "esp_partition.h"
++#include "esp_rom_crc.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/semphr.h"
++#include "freertos/task.h"
++
++#define SUBTYPE 0x43
++#define SECTOR 4096u
++
++static const char *TAG = "avatar";
++static const esp_partition_t *s_part;
++static const uint8_t *s_map;            /* the partition, mapped */
++static esp_partition_mmap_handle_t s_mapped;
++static SemaphoreHandle_t s_lock;        /* around the grid's frame and the pack's going away */
++static pack_t s_pack;                   /* bytes NULL: none */
++static uint32_t s_size, s_next;         /* the pack being written, and how much of it is */
++
++static uint32_t crc_of(const uint8_t *pack, size_t size)
++{
++    size_t from = offsetof(fa_header_t, width);
++    return esp_rom_crc32_le(0, pack + from, size - from);
++}
++
++/* Maps the partition anew, so nothing read before a write to it is left in the cache. Only while no pack is shown. */
++static bool map(void)
++{
++    if (s_map) {
++        esp_partition_munmap(s_mapped);
++        s_map = NULL;
++    }
++    const void *at = NULL;
++    if (esp_partition_mmap(s_part, 0, s_part->size, ESP_PARTITION_MMAP_DATA, &at, &s_mapped) == ESP_OK) {
++        s_map = at;
++    }
++    return s_map;
++}
++
++static void use(size_t size)
++{
++    xSemaphoreTake(s_lock, portMAX_DELAY);
++    s_pack = size ? pack_at(s_map, size) : (pack_t){0};
++    s_play.state = s_play.shown = -1;
++    xSemaphoreGive(s_lock);
++}
++
++void muse_flash_avatar_init(void)
++{
++    if (s_lock) {
++        return;
++    }
++    s_lock = xSemaphoreCreateMutex();
++    s_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, SUBTYPE, "avatar");
++    if (!s_lock || !s_part || !map()) {
++        s_part = NULL;
++        return;
++    }
++    const fa_header_t *h = (const fa_header_t *)s_map;
++    /* It was looked through as it came: the checksum says whether it's still that. */
++    if (!memcmp(h->magic, FA_MAGIC, sizeof(h->magic)) && h->size > sizeof(*h) && h->size <= s_part->size &&
++        crc_of(s_map, h->size) == h->crc) {
++        use(h->size);
++        ESP_LOGI(TAG, "a character of its owner's: %u frames, %u bytes", h->frames, (unsigned)h->size);
++    }
++}
++
++bool muse_flash_avatar_render(const muse_pose_t *pose, uint8_t *fb, uint16_t *pal, uint16_t *dim, uint16_t background)
++{
++    if (!s_lock || xSemaphoreTake(s_lock, 0) != pdTRUE) {
++        return s_lock && s_pack.bytes;   /* one is on its way in or out: the last frame stays */
++    }
++    /* An owner change erases the partition (main/owner_data.c), and the picture with it. */
++    if (s_pack.bytes && memcmp(s_pack.head->magic, FA_MAGIC, sizeof(s_pack.head->magic))) {
++        s_pack = (pack_t){0};
++        s_play.state = s_play.shown = -1;
++    }
++    bool on = s_pack.bytes;
++    if (on) {
++        int n = frame_for(&s_pack, pose);
++        if (n != s_play.shown) {
++            s_play.shown = show(&s_pack, n, s_play.shown, fb) ? n : -1;
++        }
++        for (unsigned i = 0; i < s_pack.head->colors; i++) {
++            uint16_t c = i ? s_pack.head->palette[i] : background;
++            pal[i] = c;
++            /* The edge of each cell, at three quarters: the enlarged pixels' faint grid. */
++            dim[i] = i ? (uint16_t)(c - ((c >> 2) & 0x39e7)) : c;
++        }
++    }
++    xSemaphoreGive(s_lock);
++    return on;
++}
++
++void muse_flash_avatar_status(muse_flash_avatar_status_t *out)
++{
++    memset(out, 0, sizeof(*out));
++    if (!s_part) {
++        return;
++    }
++    out->room = s_part->size;
++    xSemaphoreTake(s_lock, portMAX_DELAY);
++    if (s_pack.bytes) {
++        out->size = s_pack.size;
++        out->crc = s_pack.head->crc;
++        out->frames = s_pack.head->frames;
++        memcpy(out->name, s_pack.head->name, sizeof(s_pack.head->name));
++    }
++    xSemaphoreGive(s_lock);
++}
++
++const char *muse_flash_avatar_begin(uint32_t size)
++{
++    if (!s_part) {
++        return "no_room";
++    }
++    if (size <= sizeof(fa_header_t) || size > s_part->size) {
++        return "too_big";
++    }
++    use(0);
++    s_size = s_next = 0;
++    for (uint32_t at = 0; at < size; at += SECTOR) {
++        if (esp_partition_erase_range(s_part, at, SECTOR) != ESP_OK) {
++            return "flash";
++        }
++        vTaskDelay(1);          /* the displays and the session go on between sectors */
++    }
++    s_size = size;
++    return NULL;
++}
++
++const char *muse_flash_avatar_write(uint32_t offset, const uint8_t *data, size_t size)
++{
++    if (!s_size || offset != s_next || !size || size > s_size - s_next) {
++        return "out_of_order";
++    }
++    size_t skip = offset < sizeof(FA_MAGIC) ? sizeof(FA_MAGIC) - offset : 0;   /* the magic waits for commit */
++    if (size > skip && esp_partition_write(s_part, offset + skip, data + skip, size - skip) != ESP_OK) {
++        return "flash";
++    }
++    s_next += size;
++    return NULL;
++}
++
++const char *muse_flash_avatar_commit(uint32_t crc)
++{
++    uint32_t size = s_size;
++    if (!size || s_next != size) {
++        return "out_of_order";
++    }
++    s_size = s_next = 0;
++    if (!map()) {
++        return "memory";
++    }
++    const fa_header_t *h = (const fa_header_t *)s_map;
++    if (h->size != size || h->crc != crc || crc_of(s_map, size) != crc) {
++        return "checksum";
++    }
++    uint8_t *scratch = malloc(CELLS);
++    if (!scratch) {
++        return "memory";
++    }
++    const char *wrong = fa_check(s_map, size, scratch);
++    free(scratch);
++    if (wrong) {
++        ESP_LOGE(TAG, "not a character: %s", wrong);
++        return "invalid";
++    }
++    if (esp_partition_write(s_part, 0, FA_MAGIC, sizeof(FA_MAGIC)) != ESP_OK || !map()) {
++        return "flash";
++    }
++    use(size);
++    return NULL;
++}
++
++const char *muse_flash_avatar_clear(void)
++{
++    if (!s_part) {
++        return "no_room";
++    }
++    use(0);
++    s_size = s_next = 0;
++    return esp_partition_erase_range(s_part, 0, SECTOR) == ESP_OK ? NULL : "flash";
++}
++#endif
+diff --git a/esp32/components/muse/muse_flash_avatar.h b/esp32/components/muse/muse_flash_avatar.h
+new file mode 100644
+index 00000000..dc37349e
+--- /dev/null
++++ b/esp32/components/muse/muse_flash_avatar.h
+@@ -0,0 +1,135 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#pragma once
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++#include "muse_pixel.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/*
++ * A personal character kept as data in the `avatar` flash partition and drawn
++ * in place of the built-in one, on boards without PSRAM (CONFIG_MUSE_AVATAR_FLASH).
++ *
++ * Its frames are read where they lie in flash and decoded over the renderer's
++ * own 64x64 grid, so it takes no RAM of its own. A pack comes over USB
++ * (main/cardis_avatar.c), from the page that makes it.
++ *
++ * All numbers are little-endian. The file is a fa_header_t, then `clips`
++ * fa_clip_t, then `frames` fa_frame_t, then the frames' data.
++ *
++ * A frame is a list of operations that fills the grid row by row, 4096 cells
++ * in all. An operation's top two bits say what it does, the other six how many
++ * cells it covers, less one:
++ *
++ *   00  they stay as they are in the frame this one builds on (the
++ *       background, where it builds on none)
++ *   01  all of the colour in the next byte
++ *   10  each is the cell above it
++ *   11  each has its own colour, packed from the lowest bit up: 4 bits each in
++ *       a pack of 16 colours or fewer, 5 bits in one of more. The last byte is
++ *       padded.
++ */
++#define FA_MAGIC "MUSEAV1"      /* and its NUL: eight bytes, written last */
++#define FA_COLORS_MAX 32
++#define FA_CLIPS_MAX 32
++#define FA_FRAMES_MAX 512
++#define FA_VARIANTS 4           /* clips one state can take turns with */
++#define FA_CHAIN_MAX 64         /* frames a frame may build on, one on the other */
++#define FA_NONE 0xff
++
++/* What Muse is doing, in the order of fa_header_t's `play`. */
++typedef enum {
++    FA_IDLE,
++    FA_LISTENING,
++    FA_THINKING,
++    FA_WORKING,
++    FA_SPEAKING,
++    FA_HAPPY,
++    FA_BOOT,
++    FA_ERROR,
++    FA_OFF,
++    FA_STATES,
++} fa_state_t;
++
++typedef enum {
++    FA_LOOP,        /* again and again */
++    FA_HOLD,        /* once, then its last frame stays */
++    FA_MOUTH,       /* each moment has `looks` frames, from a closed mouth to an open one */
++    FA_LEVEL,       /* the same, by how loud the microphone hears its owner */
++    FA_KINDS,
++} fa_kind_t;
++
++typedef struct {
++    char magic[8];
++    uint32_t size;              /* of the whole pack */
++    uint32_t crc;               /* CRC32 of what follows it, to the end */
++    uint8_t width, height;      /* MUSE_PX_W, MUSE_PX_H */
++    uint8_t colors;             /* 2 to FA_COLORS_MAX; colour 0 is the background, whatever `palette` says */
++    uint8_t clips;
++    uint16_t frames;
++    uint16_t reserved;
++    char name[32];              /* UTF-8, for its owner to know it by */
++    uint16_t palette[FA_COLORS_MAX];   /* RGB565 */
++    uint8_t play[FA_STATES][FA_VARIANTS];   /* each state's clips, in turns; FA_NONE after the last. Idle has one */
++} fa_header_t;
++
++typedef struct {
++    uint16_t first, frames;     /* in the frames' list */
++    uint8_t kind;               /* fa_kind_t */
++    uint8_t looks;              /* 1, or FA_MOUTH's and FA_LEVEL's: `frames` is a multiple of it */
++    uint16_t reserved;
++} fa_clip_t;
++
++typedef struct {
++    uint32_t offset;            /* of its data, from the pack's start; it ends where the next one's starts */
++    uint16_t ms;                /* how long it shows */
++    uint8_t back;               /* 0: it stands alone; else it builds on the frame that many before it */
++    uint8_t reserved;
++} fa_frame_t;
++
++_Static_assert(sizeof(fa_header_t) == 156 && sizeof(fa_clip_t) == 8 && sizeof(fa_frame_t) == 8, "the pack's layout");
++
++/* NULL, or what is wrong with a whole pack of size bytes. scratch: MUSE_PX_W * MUSE_PX_H bytes. The magic isn't looked
++ * at: it's the last thing written. */
++const char *fa_check(const uint8_t *pack, size_t size, uint8_t *scratch);
++
++/* Finds the pack in flash, once, at the start. muse_flash_avatar_render (muse_pixel.h) draws it. */
++void muse_flash_avatar_init(void);
++
++typedef struct {
++    uint32_t room;              /* the partition's size; 0: this unit has none */
++    uint32_t size, crc;         /* the pack shown, 0: none */
++    uint16_t frames;
++    char name[33];
++} muse_flash_avatar_status_t;
++void muse_flash_avatar_status(muse_flash_avatar_status_t *out);
++
++/* A new pack, in order: begin, every byte, commit. The old one is gone at begin, and the built-in character shows until
++ * commit. Each returns NULL, or what went wrong. One task at a time. */
++const char *muse_flash_avatar_begin(uint32_t size);
++const char *muse_flash_avatar_write(uint32_t offset, const uint8_t *data, size_t size);
++const char *muse_flash_avatar_commit(uint32_t crc);
++const char *muse_flash_avatar_clear(void);
++
++#ifdef __cplusplus
++}
++#endif
 diff --git a/esp32/components/muse/muse_input.c b/esp32/components/muse/muse_input.c
 index 22e5ef92..615f531a 100644
 --- a/esp32/components/muse/muse_input.c
@@ -5493,6 +6214,25 @@ index c24f83b5..51e499ae 100644
 -    "epd_home"                         /* the Olighker e-paper's table: its vendor's, kept in place */
 +    "epd_home",                        /* the Olighker e-paper's table: its vendor's, kept in place */           \
 +    "stage"                            /* partitions_lilygo_t8_c3.csv: the next app, no owner's */
+diff --git a/esp32/components/muse/muse_pixel.h b/esp32/components/muse/muse_pixel.h
+index 2620e204..77da8943 100644
+--- a/esp32/components/muse/muse_pixel.h
++++ b/esp32/components/muse/muse_pixel.h
+@@ -50,6 +50,14 @@ uint32_t muse_pixel_accent(muse_mode_t mode);
+  * links a weak default), keeps THINKING's accent. */
+ uint32_t muse_pixel_working_accent(void);
+ 
++#if CONFIG_MUSE_AVATAR_FLASH
++/* A character its owner sent, in place of the one a renderer draws (muse_flash_avatar.h): draws the pose over the
++ * renderer's grid, one colour number a cell, and sets the first of pal and dim, each of MUSE_FLASH_AVATAR_COLORS.
++ * false: there's none, draw your own. */
++#define MUSE_FLASH_AVATAR_COLORS 32
++bool muse_flash_avatar_render(const muse_pose_t *pose, uint8_t *grid, uint16_t *pal, uint16_t *dim, uint16_t background);
++#endif
++
+ /* Render one frame into Muse's own MUSE_PX_W x MUSE_PX_H grid. */
+ void muse_pixel_render(const muse_pose_t *pose);
+ 
 diff --git a/esp32/components/muse/muse_settings.c b/esp32/components/muse/muse_settings.c
 index 3b4b8dac..eae751d7 100644
 --- a/esp32/components/muse/muse_settings.c
@@ -5758,7 +6498,7 @@ index 9011f2f2..ccf869b0 100644
  #else
  #define PRE_CHUNKS 20                                  /* 400 ms (>= HOLD_MS + 100 ms, <= 1 s) */
 diff --git a/esp32/devices/README.md b/esp32/devices/README.md
-index 6c57f31b..95636274 100644
+index 6c57f31b..7d4d7b99 100644
 --- a/esp32/devices/README.md
 +++ b/esp32/devices/README.md
 @@ -94,6 +94,8 @@ session to Muse. The rest depends on the hardware.
@@ -5770,7 +6510,7 @@ index 6c57f31b..95636274 100644
  | **Freenove FNK0104B** | ESP32-S3 | 2.8" 240×320 LCD, touch | 16 MB / 8 MB | [Freenove repo](https://github.com/Freenove/Freenove_ESP32_S3_Display) | — |
  | **VN ESP32-S3 1.83-inch NV3023** | ESP32-S3 | 1.83" 284×240 LCD (NV3023) | 16 MB / 8 MB | [xiaozhi-esp32_vietnam board](https://github.com/TienHuyIoT/xiaozhi-esp32_vietnam) | — |
  | **Deotaland RoRoLee** | ESP32-S3 | 240×120 AMOLED (SH8501) | 16 MB / 8 MB | [rorolee.com](https://rorolee.com/) | [Rorolee](https://rorolee.com/products/rorolee-the-first-pocket-ai-agent) |
-@@ -724,6 +726,29 @@ tools/flash_backup.py core2 --chip esp32 -p PORT -b 230400 0 0x1000000
+@@ -724,6 +726,33 @@ tools/flash_backup.py core2 --chip esp32 -p PORT -b 230400 0 0x1000000
  To go back, write the backup with `write-flash 0 ~/.local/share/muse-gadgets/backups/core2-MAC.bin`, using the same
  chip, port and baud.
  
@@ -5792,15 +6532,19 @@ index 6c57f31b..95636274 100644
 +tables are in flash and it holds still while memory runs short. The flash has
 +room for one app, so an update waits compressed in a partition of its own and
 +the bootloader unpacks it over the old one (`CONFIG_HOMEHUB_OTA_STAGED`,
-+`tools/ota_stage.py`). No images on the display, speaker or LED strip. Built,
-+and run in Espressif's QEMU without its radio; not yet run on the board.
++`tools/ota_stage.py`). Its owner's own character can stand in for the built-in
++one, as data in a partition that updates leave alone
++(`CONFIG_MUSE_AVATAR_FLASH`, sent over USB). No images on the display, speaker
++or LED strip. The same image runs an ESP32-C3 Super Mini, once its settings in
++NVS say so. Built, and run in Espressif's QEMU without its radio; not yet run
++on either board.
 +Wiring, memory, flashing and limits, in Portuguese:
 +[lilygo-t8-c3.md](lilygo-t8-c3.md).
 +
  ## Guition JC3248W535
  
  The JC3248W535 (sold as JC3248W535C_I_Y and JC3248W535EN) is a 3.5" 320×480
-@@ -1208,6 +1233,8 @@ board's overlays, in order:
+@@ -1208,6 +1237,8 @@ board's overlays, in order:
  | Waveshare S3 LCD 3.5 (UI) | `esp32s3` | [`devices/sdkconfig.muse`](sdkconfig.muse), [`devices/sdkconfig.muse-waveshare-s3-lcd-35`](sdkconfig.muse-waveshare-s3-lcd-35) | `tools/muse/board.sh build s3lcd35` |
  | M5Stack StickC Plus2 | `esp32` | [`devices/sdkconfig.muse`](sdkconfig.muse), [`devices/sdkconfig.muse-m5stack-stickc-plus2`](sdkconfig.muse-m5stack-stickc-plus2) | by hand |
  | M5Stack Core2 | `esp32` | [`devices/sdkconfig.muse`](sdkconfig.muse), [`devices/sdkconfig.muse-m5stack-core2`](sdkconfig.muse-m5stack-core2) | `tools/muse/board.sh build core2` |
@@ -5811,10 +6555,10 @@ index 6c57f31b..95636274 100644
  | FoloToy AI Passport | `esp32c3` | [`devices/sdkconfig.muse`](sdkconfig.muse), [`devices/sdkconfig.muse-ai-passport`](sdkconfig.muse-ai-passport) | `tools/muse/board.sh build ai-passport` |
 diff --git a/esp32/devices/guides/lilygo-t8-c3.md b/esp32/devices/guides/lilygo-t8-c3.md
 new file mode 100644
-index 00000000..75b88440
+index 00000000..337852ef
 --- /dev/null
 +++ b/esp32/devices/guides/lilygo-t8-c3.md
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,60 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -5832,10 +6576,11 @@ index 00000000..75b88440
 +-->
 +# Muse Gadget with an information panel
 +
-+An ESP32-C3 board (LILYGO T8-C3) with two small round displays. One shows
-+Muse's avatar; the other is a panel with the time, Wi-Fi, what Muse is doing
-+and what it answers. No touch screen or speaker. Some units have a microphone:
-+`panel.status` says in `voice`.
++An ESP32-C3 board (LILYGO T8-C3 or Super Mini) with two small round displays.
++One shows Muse's avatar, or the owner's own once they send it over USB. The
++other is a panel with the time, Wi-Fi, what Muse is doing and what it answers.
++No touch screen or speaker. Some units have a microphone: `panel.status` says
++in `voice`.
 +
 +## What it can do
 +
@@ -5866,7 +6611,7 @@ index 00000000..75b88440
 +## Recovery
 +
 +- "Refazer pareamento" in the menu forgets Wi-Fi and the pairing.
-+- If it's frozen, switch it off and on at its side.
++- If it's frozen, switch it off and on, or press its reset button.
 +
 +## Limits
 +
@@ -5946,10 +6691,10 @@ index 00000000..8860b24e
 +- Commands work only while it's connected.
 diff --git a/esp32/devices/lilygo-t8-c3.md b/esp32/devices/lilygo-t8-c3.md
 new file mode 100644
-index 00000000..2f653efa
+index 00000000..0d4c9976
 --- /dev/null
 +++ b/esp32/devices/lilygo-t8-c3.md
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,217 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -5966,7 +6711,7 @@ index 00000000..2f653efa
 +limitations under the License.
 +-->
 +
-+# LILYGO T8-C3 com os displays do Devil's Eye
++# LILYGO T8-C3 e ESP32-C3 Super Mini com os displays do Devil's Eye
 +
 +**Experimental.** O porte compila e roda no emulador de ESP32-C3 da Espressif: telas,
 +botão, microfone simulado, configuração pelo celular, instalação e atualização,
@@ -5977,6 +6722,8 @@ index 00000000..2f653efa
 +avatar inteiro, o display 2 é o painel de informações, com um botão e, se houver, um
 +microfone INMP441. Telas, menus, comandos, configuração pelo celular e pareamento
 +são iguais, e estão explicados lá. Aqui fica só o que muda.
++
++A mesma imagem roda no **ESP32-C3 Super Mini**: veja [mais abaixo](#esp32-c3-super-mini).
 +
 +## Resumo da placa
 +
@@ -6030,11 +6777,49 @@ index 00000000..2f653efa
 +  NVS). Sem célula, o carregador deixa a leitura em 100%, por isso o padrão é não
 +  mostrar.
 +
++## ESP32-C3 Super Mini
++
++O chip, a flash de 4 MB e o USB são os mesmos, e os pinos necessários estão nos
++conectores. Não há compilação separada: o que difere vem dos ajustes na NVS, que o
++[sketch da Super Mini](../tools/muse/devils_eye_arduino/MuseSuperMini/README.md) grava.
++
++| Ajuste | T8-C3 | Super Mini | Por quê |
++| --- | --- | --- | --- |
++| `cs2` | 8 | 20 | o 8 acende o LED azul dela, e no T8-C3 o 20 chega ao outro lado do USB-C |
++| `wifi_power` | 0, a do chip | 34, que são 8,5 dBm | a antena de muitas unidades perde a rede na força máxima |
++| `board` | 0 | 1 | o nome da placa |
++
++São usados dez dos treze pinos dela: sobram o 0, o 8 e o 21. Ela não tem carregador nem
++leitura de bateria, e o regulador de 3,3 V é menor: só os displays e o microfone vão nele.
++`wifi_power` vale para a rede da casa e para a do assistente, e é aplicado a cada vez que
++o driver liga (`main/cardis_wifi.c`).
++
++## O avatar do dono
++
++Um personagem próprio é um arquivo de dados na partição `avatar`, tocado no lugar do
++original (`CONFIG_MUSE_AVATAR_FLASH`, `components/muse/muse_flash_avatar.h`). Não gasta
++RAM: os quadros são lidos da flash e abertos por cima da grade de 64 x 64 que o desenhista
++já tem. O formato guarda até 32 cores, nove estados com até quatro clipes cada, e poses que
++seguem a boca ou o volume do microfone. O arquivo é conferido inteiro, quadro a quadro,
++antes de valer, e a marca que o torna válido é a última coisa gravada.
++
++Ele chega pelo cabo, por comandos do console (`main/cardis_avatar.c`):
++
++| Comando | Efeito |
++| --- | --- |
++| `>avatar?` | espaço, avatar atual e se o Muse está conectado |
++| `>avatar.get=DE,ATÉ_QUANTOS,CAMINHO` | um pedaço da identidade ou de um arquivo do avatar do dono, pela sessão da placa |
++| `>avatar.begin=BYTES`, `>avatar.data=POSIÇÃO,BASE64`, `>avatar.commit=CRC32` | grava um avatar |
++| `>avatar.clear` | volta ao original |
++
++A página que captura, converte e envia fica no repositório de publicação, em `docs/`.
++Quem prefere desenhar em código continua podendo: `components/muse/avatar/muse_pixel.c`.
++
 +## O que muda em relação à LL-CARDIS-M
 +
 +| | LL-CARDIS-M | T8-C3 |
 +| --- | --- | --- |
-+| Avatar | original, desenhado para você, pixel art ou Meu Muse | só o original, com todos os estados animados |
++| Avatar | original, desenhado para você, pixel art ou Meu Muse | original, ou o seu enviado pelo cabo, com todos os estados animados |
 +| Quadros por segundo | 25 | 12 |
 +| Texto no painel | até 1024 bytes | até 512 |
 +| Imagens no lugar do avatar | sim | não: um quadro inteiro não cabe na memória |
@@ -6066,8 +6851,9 @@ index 00000000..2f653efa
 +
 +| Partição | Início | Tamanho | Uso hoje |
 +| --- | --- | --- | --- |
-+| `factory`, o Muse | 0x10000 | 2528 KB | 2372 KB |
-+| `stage`, a área de espera | 0x288000 | 1472 KB | 1371 KB |
++| `factory`, o Muse | 0x10000 | 2464 KB | 2372 KB |
++| `stage`, a área de espera | 0x278000 | 1440 KB | 1376 KB |
++| `avatar`, o avatar do dono | 0x3E0000 | 96 KB | o que a página enviar |
 +| `nvs`, ajustes e pareamento | 0x3F8000 | 32 KB | |
 +
 +Uma versão nova chega comprimida na `stage`. O Muse a descomprime uma vez sem gravar,
@@ -6078,6 +6864,10 @@ index 00000000..2f653efa
 +versão nova ligar e não funcionar, é preciso o cabo.
 +
 +O arquivo do release se chama `muse-t8-c3.bin` e é feito por `tools/ota_stage.py`.
++
++Até a 1.5.0 não havia a partição `avatar`, e uma atualização pela internet não muda a
++divisão da flash. Uma placa que veio de lá funciona, mas só aceita um avatar depois de
++gravada pelo cabo uma vez. O pareamento continua.
 +
 +## Compilar e gravar
 +
@@ -6106,7 +6896,8 @@ index 00000000..2f653efa
 +| 5 | `>panel?` depois de 10 minutos ligado | `free_internal` acima de 25000 e `largest_internal` acima de 12000 |
 +| 6 | Uma pergunta longa pelo app, e olhe o avatar | a resposta aparece em páginas, sem reiniciar |
 +| 7 | Com o microfone: segure o botão e fale 10 segundos | "Ouvindo", depois a resposta em texto |
-+| 8 | Um release seu, e `>update.check` | reinicia, avisa, instala, abre e diz "Atualizado" |
++| 8 | A página do avatar: conectar, capturar, enviar | o seu avatar no display 1, e ele continua lá depois de desligar |
++| 9 | Um release seu, e `>update.check` | reinicia, avisa, instala, abre e diz "Atualizado", com o seu avatar |
 +
 +O item 5 é o que mais importa: é a única medida que o emulador não dá, porque ele não
 +tem Wi-Fi nem Bluetooth. Se vier menos que isso, mande a resposta de `>panel?`.
@@ -6117,7 +6908,7 @@ index 00000000..2f653efa
 +  mesmo tempo. Se faltar, o avatar para, uma resposta pode demorar, e no pior caso a
 +  placa reinicia.
 +- **Versão com defeito não volta sozinha.** Tenha o sketch da versão anterior.
-+- **Pouca folga na flash.** Restam cerca de 95 KB na área de espera. Uma versão futura
++- **Pouca folga na flash.** Restam cerca de 60 KB na área de espera. Uma versão futura
 +  do SDK muito maior não vai caber, e a compilação avisa.
 +- **Displays usados.** Se a placa antiga queimou por excesso de tensão, eles podem ter
 +  ido junto. O teste dos fios mostra isso em dois minutos.
@@ -6941,10 +7732,10 @@ index 00000000..c4cf7f20
 +CONFIG_PARTITION_TABLE_OFFSET=0x8000
 +CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="tools/muse/devils_eye_arduino/MuseDevilsEye/partitions.csv"
 diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
-index 9195749a..e67c50f9 100644
+index 9195749a..0da2873f 100644
 --- a/esp32/main/CMakeLists.txt
 +++ b/esp32/main/CMakeLists.txt
-@@ -120,6 +120,12 @@ set(GADGET_REQUIRES
+@@ -120,6 +120,18 @@ set(GADGET_REQUIRES
      esp_driver_pcnt
  )
  
@@ -6954,10 +7745,16 @@ index 9195749a..e67c50f9 100644
 +if(CONFIG_MUSE_CARDIS)
 +    list(APPEND GADGET_SRCS "cardis_update.c" "cardis_setup.c" "portal_wire.c" "portal_server.c")
 +endif()
++if(CONFIG_MUSE_BOARD_LILYGO_T8_C3)
++    list(APPEND GADGET_SRCS "cardis_wifi.c")
++endif()
++if(CONFIG_MUSE_AVATAR_FLASH)
++    list(APPEND GADGET_SRCS "cardis_avatar.c" "avatar_request.c")
++endif()
  if(CONFIG_MUSE_AVATAR_SYNC)
      list(APPEND GADGET_SRCS "avatar_sync.c")
  endif()
-@@ -244,7 +250,7 @@ endif()
+@@ -244,7 +256,7 @@ endif()
  idf_component_register(
      SRCS ${GADGET_SRCS}
      INCLUDE_DIRS "."
@@ -6966,7 +7763,7 @@ index 9195749a..e67c50f9 100644
      REQUIRES ${GADGET_REQUIRES}
  )
  
-@@ -252,6 +258,9 @@ if(CONFIG_MUSE_WIFI_PORTAL)
+@@ -252,6 +264,9 @@ if(CONFIG_MUSE_WIFI_PORTAL)
      target_sources(${COMPONENT_LIB} PRIVATE "wifi_portal.c" "portal_wire.c" "portal_server.c")
      target_add_binary_data(${COMPONENT_LIB} "wifi_portal.html" TEXT)
  endif()
@@ -6999,7 +7796,7 @@ index 5792d069..b53f2e06 100644
          bool "Enable private support bug reporting"
          default n
 diff --git a/esp32/main/app.c b/esp32/main/app.c
-index 5afe283f..eb740040 100644
+index 5afe283f..883b52ec 100644
 --- a/esp32/main/app.c
 +++ b/esp32/main/app.c
 @@ -142,6 +142,13 @@
@@ -7029,10 +7826,13 @@ index 5afe283f..eb740040 100644
  #if CONFIG_MUSE_STACKCHAN_COMMANDS
      if (strncmp(command, "stackchan.", 10) == 0) {
          cJSON *result = stackchan_command(command, params);
-@@ -7463,6 +7476,11 @@ void app_run(void) {
+@@ -7463,6 +7476,14 @@ void app_run(void) {
      // session, BLE or the tunnel take any memory. Does not return.
      if (ota_boot_requested()) ota_boot_run(join_wifi_for_ota_boot);
  #endif
++#if CONFIG_MUSE_BOARD_LILYGO_T8_C3
++    cardis_wifi_limit();
++#endif
 +#if CONFIG_MUSE_CARDIS
 +    // Without an SDK token nothing below is of use: a phone brings it one, and
 +    // the board restarts. Returns at once on any other start.
@@ -7041,7 +7841,7 @@ index 5afe283f..eb740040 100644
  
      noise_ctrl_init(identity_node_id(), identity_ble_name(), on_ws_control_status);
      noise_ctrl_set_command_cb(on_ws_command);
-@@ -7911,6 +7929,9 @@ void app_run(void) {
+@@ -7911,6 +7932,9 @@ void app_run(void) {
              if (!ovr_ssid[0]) {
                  persist_connected_wifi_channel();
              }
@@ -7051,6 +7851,190 @@ index 5afe283f..eb740040 100644
              if (config_is_provisioned()) {
                  ESP_LOGI(TAG, "found device credentials in NVS, fetching leased VM");
                  bool connected = false;
+diff --git a/esp32/main/cardis_avatar.c b/esp32/main/cardis_avatar.c
+new file mode 100644
+index 00000000..ec1feb2a
+--- /dev/null
++++ b/esp32/main/cardis_avatar.c
+@@ -0,0 +1,178 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++/* The avatar page's console commands (cardis_avatar.h). */
++#include "boards/ll_cardis_m/cardis_avatar.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "esp_app_desc.h"
++#include "esp_heap_caps.h"
++#include "esp_rom_crc.h"
++#include "esp_timer.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
++#include "mbedtls/base64.h"
++
++#include "avatar_identity.h"
++#include "avatar_request.h"
++#include "muse_flash_avatar.h"
++#include "muse_state.h"
++#include "noise_control.h"
++
++#define GET_MIN 1024
++#define GET_MAX 8192            /* avatar_request.c's bound */
++#define FILE_MAX (8u << 20)
++#define LINE_BYTES 192          /* of a file, in one line of base64 */
++/* What a file's piece leaves free for the conversation it comes through. */
++#define SPARE (12 * 1024)
++
++static bool offline(uintptr_t unused)
++{
++    return !noise_ctrl_is_connected();
++}
++
++static void wait_a_little(void)
++{
++    vTaskDelay(pdMS_TO_TICKS(10));
++}
++
++static const avatar_request_ops_t OPS = {
++    .open = noise_ctrl_req_open_gadget_api,
++    .cancel = noise_ctrl_req_cancel,
++    .alloc = malloc,
++    .free = free,
++    .now_us = esp_timer_get_time,
++    .yield = wait_a_little,
++    .stop = offline,
++};
++
++static void say(const char *what, const char *wrong)
++{
++    if (wrong) {
++        printf("@avatar {\"%s\":false,\"error\":\"%s\"}\n", what, wrong);
++    } else {
++        printf("@avatar {\"%s\":true}\n", what);
++    }
++    fflush(stdout);
++}
++
++static void status(void)
++{
++    muse_flash_avatar_status_t s;
++    muse_flash_avatar_status(&s);
++    /* The name in hex: whatever it has in it, the line stays one line of JSON. */
++    char name[2 * sizeof(s.name)] = "";
++    for (int i = 0; s.name[i]; i++) {
++        snprintf(name + 2 * i, 3, "%02x", (uint8_t)s.name[i]);
++    }
++    printf("@avatar {\"format\":1,\"version\":\"%s\",\"online\":%s,\"room\":%u,\"size\":%u,\"crc\":%u,\"frames\":%u,\"name\":\"%s\"}\n",
++           esp_app_get_description()->version, noise_ctrl_is_connected() ? "true" : "false", (unsigned)s.room,
++           (unsigned)s.size, (unsigned)s.crc, s.frames, name);
++    fflush(stdout);
++}
++
++/* FROM,MOST,PATH. The page reads the reply's JSON and pictures itself: they only pass through here. */
++static void get(const char *args)
++{
++    char *end;
++    unsigned long from = strtoul(args, &end, 10), most = 0;
++    bool ok = end != args && *end == ',';
++    if (ok) {
++        const char *at = end + 1;
++        most = strtoul(at, &end, 10);
++        ok = end != at && *end == ',';
++    }
++    const char *path = end + 1;
++    bool identity = ok && !strcmp(path, AVATAR_IDENTITY_PATH);
++    if (!ok || most < GET_MIN || from > FILE_MAX || (identity ? from != 0 : !avatar_identity_url_ok(path, 512))) {
++        say("get", "invalid");
++        return;
++    }
++    if (!noise_ctrl_is_connected()) {
++        say("get", "offline");
++        return;
++    }
++    muse_state_poke();          /* a screen going dark could let Wi-Fi sleep in the middle of it */
++    size_t cap = most < GET_MAX ? most : GET_MAX, bound = noise_ctrl_req_max_body();
++    cap = cap < bound ? cap : bound;
++    if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < cap + SPARE) {
++        say("get", "memory");
++        return;
++    }
++    char range[48];
++    snprintf(range, sizeof(range), "bytes=%lu-%lu", from, from + cap - 1);
++    const char *headers[] = { "Range", range, NULL };
++    avatar_response_t *r = avatar_request_get_status(path, identity ? NULL : headers, cap, 0, &OPS);
++    if (!r) {
++        say("get", noise_ctrl_is_connected() ? "failed" : "offline");
++        return;
++    }
++    printf("@avatar {\"get\":true,\"status\":%d,\"from\":%lu,\"asked\":%u,\"size\":%u,\"crc\":%u}\n", r->status, from,
++           (unsigned)cap, (unsigned)r->len, (unsigned)esp_rom_crc32_le(0, r->body, r->len));
++    char text[LINE_BYTES / 3 * 4 + 1];
++    for (size_t at = 0; at < r->len; at += LINE_BYTES) {
++        size_t n = r->len - at < LINE_BYTES ? r->len - at : LINE_BYTES, made;
++        if (mbedtls_base64_encode((unsigned char *)text, sizeof(text), &made, r->body + at, n)) {
++            break;
++        }
++        printf("@avatar.data %s\n", text);
++    }
++    printf("@avatar.end\n");
++    fflush(stdout);
++    avatar_request_release(r);
++}
++
++static void data(const char *args)
++{
++    char *end;
++    unsigned long offset = strtoul(args, &end, 10);
++    if (end == args || *end != ',') {
++        say("data", "invalid");
++        return;
++    }
++    size_t coded = strlen(end + 1), n = 0;
++    uint8_t *bytes = malloc(coded);
++    if (!bytes) {
++        say("data", "memory");
++        return;
++    }
++    bool ok = !mbedtls_base64_decode(bytes, coded, &n, (const unsigned char *)end + 1, coded);
++    say("data", ok ? muse_flash_avatar_write(offset, bytes, n) : "invalid");
++    free(bytes);
++}
++
++bool cardis_avatar_console(const char *line)
++{
++    if (!strcmp(line, "avatar?")) {
++        status();
++    } else if (!strncmp(line, "avatar.get=", 11)) {
++        get(line + 11);
++    } else if (!strncmp(line, "avatar.begin=", 13)) {
++        muse_state_poke();
++        say("begin", muse_flash_avatar_begin(strtoul(line + 13, NULL, 10)));
++    } else if (!strncmp(line, "avatar.data=", 12)) {
++        data(line + 12);
++    } else if (!strncmp(line, "avatar.commit=", 14)) {
++        say("commit", muse_flash_avatar_commit(strtoul(line + 14, NULL, 10)));
++    } else if (!strcmp(line, "avatar.clear")) {
++        say("clear", muse_flash_avatar_clear());
++    } else {
++        return false;
++    }
++    return true;
++}
 diff --git a/esp32/main/cardis_setup.c b/esp32/main/cardis_setup.c
 new file mode 100644
 index 00000000..71483038
@@ -7931,6 +8915,52 @@ index 00000000..577664fa
 +{
 +    s_boot = ota_boot_requested();
 +}
+diff --git a/esp32/main/cardis_wifi.c b/esp32/main/cardis_wifi.c
+new file mode 100644
+index 00000000..d6b091a0
+--- /dev/null
++++ b/esp32/main/cardis_wifi.c
+@@ -0,0 +1,40 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++/* How strong Wi-Fi sends, where its owner set a limit (cardis_config_t's wifi_power). */
++#include "boards/ll_cardis_m/ll_cardis_m.h"
++
++#include "esp_event.h"
++#include "esp_log.h"
++#include "esp_wifi.h"
++
++/* The driver forgets the limit when it stops, so it's set at each start, the setup network's included. */
++static void started(void *arg, esp_event_base_t base, int32_t id, void *data)
++{
++    if (id == WIFI_EVENT_STA_START || id == WIFI_EVENT_AP_START) {
++        esp_wifi_set_max_tx_power((int8_t)cardis_config()->wifi_power);
++    }
++}
++
++void cardis_wifi_limit(void)
++{
++    int power = cardis_config()->wifi_power;
++    if (!power) {
++        return;
++    }
++    ESP_LOGI("cardis", "Wi-Fi sends with %d.%02d dBm at most", power / 4, power % 4 * 25);
++    esp_wifi_set_max_tx_power((int8_t)power);
++    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, started, NULL);
++}
 diff --git a/esp32/main/main.c b/esp32/main/main.c
 index 3ea5956c..26bf2ed6 100644
 --- a/esp32/main/main.c
@@ -8472,10 +9502,10 @@ index 00000000..dbb32b9d
 +int ota_staged_hold_pin(void);
 diff --git a/esp32/partitions_lilygo_t8_c3.csv b/esp32/partitions_lilygo_t8_c3.csv
 new file mode 100644
-index 00000000..673ca320
+index 00000000..ce5e1b44
 --- /dev/null
 +++ b/esp32/partitions_lilygo_t8_c3.csv
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,25 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -8493,11 +9523,13 @@ index 00000000..673ca320
 +# LILYGO T8-C3 (4 MB): laid out as the Arduino IDE writes a board, with the
 +# partition table at 0x8000, its boot_app0.bin at 0xE000 and the app at 0x10000
 +# (tools/muse/t8_c3_arduino). There's one app slot; `stage` holds a compressed
-+# app for the bootloader to unpack over it (main/ota_staged.h).
++# app for the bootloader to unpack over it (main/ota_staged.h). `avatar` is its
++# owner's character (components/muse/muse_flash_avatar.h): an update leaves it be.
 +# Name,   Type, SubType, Offset,   Size
 +otadata,  data, ota,     0xE000,   0x2000,
-+factory,  app,  factory, 0x10000,  0x278000,
-+stage,    data, 0x42,    0x288000, 0x170000,
++factory,  app,  factory, 0x10000,  0x268000,
++stage,    data, 0x42,    0x278000, 0x168000,
++avatar,   data, 0x43,    0x3E0000, 0x18000,
 +nvs,      data, nvs,     0x3F8000, 0x8000,
 diff --git a/esp32/tests/cardis_setup_page.test.mjs b/esp32/tests/cardis_setup_page.test.mjs
 new file mode 100644
@@ -9300,10 +10332,10 @@ index 00000000..1a516808
 +    unittest.main()
 diff --git a/esp32/tests/test_devils_eye_arduino.py b/esp32/tests/test_devils_eye_arduino.py
 new file mode 100644
-index 00000000..6acd3be1
+index 00000000..e41bf158
 --- /dev/null
 +++ b/esp32/tests/test_devils_eye_arduino.py
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,217 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -9318,7 +10350,7 @@ index 00000000..6acd3be1
 +# See the License for the specific language governing permissions and
 +# limitations under the License.
 +
-+"""The Arduino IDE sketches for the LL-CARDIS-M and the LILYGO T8-C3 (tools/muse/devils_eye_arduino):
++"""The Arduino IDE sketches for the LL-CARDIS-M, the LILYGO T8-C3 and the ESP32-C3 Super Mini (tools/muse/devils_eye_arduino):
 +what make_sketch.py packs is the image it was given, images that must not be in
 +a sketch are refused, and the settings on top of it are ones the board reads,
 +with the values the board's own build has."""
@@ -9377,7 +10409,7 @@ index 00000000..6acd3be1
 +            (build / "bootloader" / "bootloader.bin").write_bytes(b"\xe9boot")
 +            (build / "muse-gadget.bin").write_bytes(app)
 +            (build / "sdkconfig").write_text(CONFIG["MuseDevilsEye"])
-+            self.assertEqual(make_sketch.make(build), build / "MuseDevilsEye.zip")
++            self.assertEqual(make_sketch.make(build), [build / "MuseDevilsEye.zip"])
 +            sketch = build / "MuseDevilsEye"
 +            self.assertEqual((sketch / "bootloader.bin").read_bytes(), b"\xe9boot")
 +            for name in ("MuseDevilsEye.ino", "partitions.csv", "README.md", "src/instalador.cpp", "src/comum.cpp"):
@@ -9397,10 +10429,15 @@ index 00000000..6acd3be1
 +            (build / "bootloader" / "bootloader.bin").write_bytes(b"\xe9boot")
 +            (build / "signed.bin").write_bytes(app)
 +            (build / "sdkconfig").write_text(CONFIG["MuseT8C3"])
-+            self.assertEqual(make_sketch.make(build, build / "signed.bin"), build / "MuseT8C3.zip")
-+            sketch = build / "MuseT8C3"
++            self.assertEqual(make_sketch.make(build, build / "signed.bin"), [build / "MuseT8C3.zip", build / "MuseSuperMini.zip"])
++            sketch, mini = build / "MuseT8C3", build / "MuseSuperMini"
 +            for name in ("MuseT8C3.ino", "README.md", "src/instalador.cpp", "src/comum.cpp", "src/fios.cpp"):
 +                self.assertTrue((sketch / name).is_file(), name)
++            own = {"MuseSuperMini.ino", "README.md"}
++            names = {str(p.relative_to(mini)) for p in mini.rglob("*") if p.is_file()}
++            self.assertEqual(names - own, {str(p.relative_to(sketch)) for p in sketch.rglob("*") if p.is_file()} - {"MuseT8C3.ino", "README.md"})
++            for name in names - own:
++                self.assertEqual((mini / name).read_bytes(), (sketch / name).read_bytes(), name)
 +            self.assertEqual((sketch / "partitions.csv").read_bytes(), (ROOT / "partitions_lilygo_t8_c3.csv").read_bytes())
 +            (build / "dump.c").write_text(DUMP.replace("MUSE_ZLIB", "MUSE_ARQUIVO").replace("MUSE_TAMANHO", "MUSE_ARQUIVO_TAMANHO")
 +                                          .replace("MUSE_CRC32", "MUSE_ARQUIVO_CRC32"))
@@ -9452,8 +10489,22 @@ index 00000000..6acd3be1
 +            "spk_bclk": "SPK_BCLK_GPIO", "spk_ws": "SPK_WS_GPIO", "spk_din": "SPK_DIN_GPIO", "amp_sd": "AMP_SD_GPIO"}, {"order"})
 +        # Its displays are never mirrored, and it has no strip or speaker: the board has a pin of -1 for those.
 +        self.settings("MuseT8C3", "lilygo-t8-c3", "LILYGO_T8_C3", {"spi_mhz": "SPI_MHZ", "swap": "SWAP"},
-+                      {"sck", "mosi", "dc", "rst", "cs1", "battery"},
++                      {"sck", "mosi", "dc", "rst", "cs1", "battery", "board", "wifi_power"},
 +                      {"mirrored", "strip", "leds", "order", "max_ma", "spk_bclk", "spk_ws", "spk_din", "amp_sd"})
++
++    def test_the_super_mini_differs_in_three_settings(self) -> None:
++        t8, mini = (self.table((TOOL / name / f"{name}.ino").read_text(encoding="utf-8")) for name in ("MuseT8C3", "MuseSuperMini"))
++        self.assertEqual(set(t8), set(mini))
++        self.assertEqual({key: mini[key] for key in t8 if t8[key] != mini[key]}, {"cs2": 20, "board": 1, "wifi_power": 34})
++
++    @staticmethod
++    def table(ino: str) -> dict[str, int]:
++        """Each setting's name and value, as the sketch leaves it."""
++        def number(text: str) -> int:
++            return {"true": 1, "false": 0}.get(text) if text in ("true", "false") else int(text)
++        values = {name: number(value) for name, value in re.findall(r"^const (?:int|bool) +(\w+) *= ([\w-]+);", ino, re.M)}
++        return {key: values[value] if value in values else number(value)
++                for key, value in re.findall(r'^  \{ "(\w+)",\s+(\w+)', ino, re.M)}
 +
 +    def settings(self, sketch: str, overlay_name: str, board: str, options: dict[str, str], others: set[str],
 +                 left_out: frozenset[str] | set[str] = frozenset()) -> None:
@@ -9463,10 +10514,8 @@ index 00000000..6acd3be1
 +        ours = re.search(r"\} FIELDS\[\] = \{\n#if CONFIG_MUSE_BOARD_LILYGO_T8_C3\n(.*?)#endif\n(.*?)^\};", source, re.M | re.S)
 +        assert ours
 +        fields = re.findall(r'^    \{ "(\w+)", &s_config\.', (ours[1] if sketch == "MuseT8C3" else "") + ours[2], re.M)
-+        table = dict(re.findall(r'^  \{ "(\w+)",\s+(\w+)', ino, re.M))
++        table = self.table(ino)
 +        self.assertEqual(sorted(table), sorted(set(fields) - left_out))
-+        values = {name: {"true": 1, "false": 0}.get(value) if value in ("true", "false") else int(value)
-+                  for name, value in re.findall(r"^const (?:int|bool) +(\w+) *= ([\w-]+);", ino, re.M)}
 +        overlay = (ROOT / "devices" / f"sdkconfig.muse-{overlay_name}").read_text()
 +        kconfig = (ROOT / "components" / "muse" / "Kconfig").read_text()
 +
@@ -9484,14 +10533,14 @@ index 00000000..6acd3be1
 +                   "mic_ws": "MIC_WS_GPIO", "mic_sd": "MIC_SD_GPIO", "utc_min": "UTC_OFFSET_MIN", "update": "UPDATE_MODE"}
 +        for key, option in checked.items():
 +            with self.subTest(sketch=sketch, key=key):
-+                self.assertEqual(values[table[key]], built(option))
++                self.assertEqual(table[key], built(option))
 +        self.assertEqual(set(table) - set(checked), others)
 +        fixed = dict(re.findall(r"^#define CARDIS_DEFAULT_(\w+) (\d+)$", (parts / "cardis_hw.h").read_text(), re.M))
 +        for key in others & {"sck", "mosi", "dc", "rst", "cs1"}:
-+            self.assertEqual(values[table[key]], int(fixed[key.upper()]), key)
-+        for key in others & {"order", "battery"}:
-+            self.assertEqual(values[table[key]], 0, key)
-+        self.assertEqual(values["APAGAR_TUDO"], 0)
++            self.assertEqual(table[key], int(fixed[key.upper()]), key)
++        for key in others & {"order", "battery", "board", "wifi_power"}:
++            self.assertEqual(table[key], 0, key)
++        self.assertRegex(ino, r"(?m)^const bool APAGAR_TUDO +(= false;)")
 +
 +    def test_pins_are_the_boards(self) -> None:
 +        parts = (ROOT / "components" / "muse" / "boards" / "ll_cardis_m" / "cardis_hw.h").read_text()
@@ -10009,6 +11058,256 @@ index 00000000..82d99b19
 +
 +if __name__ == "__main__":
 +    unittest.main()
+diff --git a/esp32/tests/test_muse_flash_avatar.py b/esp32/tests/test_muse_flash_avatar.py
+new file mode 100644
+index 00000000..0d0feba8
+--- /dev/null
++++ b/esp32/tests/test_muse_flash_avatar.py
+@@ -0,0 +1,244 @@
++# Copyright (c) Meta Platforms, Inc. and affiliates.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++"""A personal character in flash (components/muse/muse_flash_avatar.c): every operation of its frames, what a damaged
++pack is refused for, and which frame each state shows when."""
++
++import random
++import shutil
++import struct
++import subprocess
++import tempfile
++import unittest
++import zlib
++from pathlib import Path
++
++MUSE = Path(__file__).resolve().parents[1] / "components" / "muse"
++CC = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
++STATES = ("idle", "listening", "thinking", "working", "speaking", "happy", "boot", "error", "off")
++LOOP, HOLD, MOUTH, LEVEL = range(4)
++
++HARNESS = r"""
++#include <stdio.h>
++#include <stdlib.h>
++#include "muse_flash_avatar.c"
++
++static uint8_t file[1 << 17], work[1 << 17], cells[CELLS];
++
++int main(int argc, char **argv)
++{
++    FILE *f = fopen(argv[2], "rb");
++    size_t n = fread(file, 1, sizeof(file), f);
++    fclose(f);
++    const char *wrong = fa_check(file, n, cells);
++    if (*argv[1] == 'c') {              /* check */
++        puts(wrong ? wrong : "ok");
++    } else if (*argv[1] == 'd') {       /* each frame, shown after nothing */
++        pack_t p = pack_at(file, n);
++        for (int i = 0; !wrong && i < p.head->frames; i++) {
++            if (show(&p, i, -1, cells)) fwrite(cells, 1, CELLS, stdout);
++        }
++    } else if (*argv[1] == 'f') {       /* damage: whatever passes has to play whole */
++        unsigned passed = 0;
++        srand(1);
++        for (int k = 0; k < 20000; k++) {
++            memcpy(work, file, n);
++            size_t size = rand() % 8 ? n : (size_t)rand() % n;
++            for (int m = 1 + rand() % 4; m; m--) work[(rand() % 3 ? (size_t)rand() % 400 : (size_t)rand()) % n] = (uint8_t)rand();
++            if (size >= 12) ((fa_header_t *)work)->size = (uint32_t)size;
++            /* A copy of just that size, so a read past its end is seen. */
++            uint8_t *exact = malloc(size ? size : 1);
++            memcpy(exact, work, size);
++            if (!fa_check(exact, size, cells)) {
++                pack_t p = pack_at(exact, size);
++                passed++;
++                for (int i = 0; i < 20; i++) {
++                    int to = rand() % p.head->frames, from = rand() % p.head->frames;
++                    if (!show(&p, from, -1, cells) || !show(&p, to, from, cells)) abort();
++                }
++            }
++            free(exact);
++        }
++        printf("%u\n", passed);
++    } else {                            /* play: MODE WORKING HAPPY LEVEL MS... on the standard input */
++        pack_t p = pack_at(file, n);
++        int mode, working, happy, level, ms, start = 0, last = -1;
++        while (scanf("%d %d %d %d %d", &mode, &working, &happy, &level, &ms) == 5) {
++            if (mode != last) start = ms;
++            last = mode;
++            muse_pose_t pose = { .mode = (muse_mode_t)mode, .t = 1 + ms / 1000.0f, .mode_t = (ms - start) / 1000.0f,
++                                 .working = working, .happy = happy / 100.0f, .level = level / 100.0f };
++            printf("%d ", frame_for(&p, &pose));
++        }
++    }
++    return 0;
++}
++"""
++
++
++def packed(cells: bytes, bits: int) -> bytes:
++    value = sum(c << i * bits for i, c in enumerate(cells))
++    return value.to_bytes((len(cells) * bits + 7) // 8, "little")
++
++
++def encoded(cells: bytes, base: bytes | None, bits: int, rng: random.Random) -> bytes:
++    """Any mix of the operations that fits, so all of them are read, at every length."""
++    out, at = bytearray(), 0
++    while at < 4096:
++        room = min(64, 4096 - at)
++        same = next((n for n in range(room) if cells[at + n] != (base[at + n] if base else 0)), room)
++        run = next((n for n in range(room) if cells[at + n] != cells[at]), room)
++        above = next((n for n in range(room) if cells[at + n] != cells[at + n - 64]), room) if at >= 64 else 0
++        op, most = rng.choice([c for c in ((0, same), (1, run), (2, above), (3, room)) if c[1]])
++        n = rng.randint(1, most)
++        out.append(op << 6 | n - 1)
++        if op == 1:
++            out.append(cells[at])
++        elif op == 3:
++            out += packed(cells[at:at + n], bits)
++        at += n
++    return bytes(out)
++
++
++def pack(clips, play, colors=20, seed=1) -> bytes:
++    """clips: (kind, looks, [ms of each moment], [(cells, back) of each frame])."""
++    rng, bits = random.Random(seed), 4 if colors <= 16 else 5
++    pictures = [frame for clip in clips for frame in clip[3]]
++    datas = [encoded(cells, pictures[i - back][0] if back else None, bits, rng) for i, (cells, back) in enumerate(pictures)]
++    head = 156 + 8 * len(clips) + 8 * len(pictures)
++    body = struct.pack("<BBBBHH32s", 64, 64, colors, len(clips), len(pictures), 0, "Zé".encode())
++    body += struct.pack("<32H", *(i * 2000 for i in range(32)))
++    for state in STATES:
++        body += bytes((list(play.get(state, ())) + [255] * 4)[:4])
++    first, times = 0, []
++    for kind, looks, ms, frames in clips:
++        body += struct.pack("<HHBBH", first, len(frames), kind, looks, 0)
++        first += len(frames)
++        times += [ms[i // looks] for i in range(len(frames))]
++    at = head
++    for data, ms, (_, back) in zip(datas, times, pictures):
++        body += struct.pack("<IHBB", at, ms, back, 0)
++        at += len(data)
++    body += b"".join(datas)
++    return b"MUSEAV1\0" + struct.pack("<II", len(body) + 16, zlib.crc32(body)) + body
++
++
++def picture(rng: random.Random, colors: int) -> bytes:
++    """Blocks of colour with some noise: long runs, rows like the one above, and neither."""
++    rows = []
++    for _ in range(64):
++        if rows and rng.random() < 0.4:
++            rows.append(rows[-1])
++        else:
++            row = bytearray()
++            while len(row) < 64:
++                row += bytes([rng.randrange(colors)]) * rng.choice((1, 1, 2, 9, 30))
++            rows.append(bytes(row[:64]))
++    return b"".join(rows)
++
++
++def changed(rng: random.Random, cells: bytes, colors: int) -> bytes:
++    out = bytearray(cells)
++    for _ in range(rng.randrange(1, 300)):
++        out[rng.randrange(4096)] = rng.randrange(colors)
++    return bytes(out)
++
++
++@unittest.skipUnless(CC, "needs a C compiler")
++class FlashAvatarTest(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.dir = tempfile.TemporaryDirectory()
++        cls.addClassCleanup(cls.dir.cleanup)
++        source = Path(cls.dir.name) / "harness.c"
++        source.write_text(HARNESS)
++        cls.exe = Path(cls.dir.name) / "harness"
++        subprocess.run([CC, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-g",
++                        "-fsanitize=address,undefined", "-fno-sanitize-recover=all", f"-I{MUSE}", str(source), "-o",
++                        str(cls.exe), "-lm"], check=True)
++
++    def run_on(self, what: str, data: bytes, stdin: str = "") -> bytes:
++        path = Path(self.dir.name) / "pack"
++        path.write_bytes(data)
++        return subprocess.run([str(self.exe), what, str(path)], check=True, input=stdin.encode(), capture_output=True).stdout
++
++    def sample(self, colors: int, seed: int = 1):
++        rng = random.Random(seed)
++        frames = [(picture(rng, colors), 0)]
++        for i in range(1, 12):
++            back = rng.choice((0, 1, 1, 1, min(i, 3)))
++            frames.append((changed(rng, frames[i - back][0], colors) if back else picture(rng, colors), back))
++        looks = [(picture(rng, colors), 0)]
++        looks += [(changed(rng, looks[0][0], colors), i) for i in (1, 2, 3)]
++        return [(LOOP, 1, [100] * 12, frames), (MOUTH, 4, [80], looks)], frames + looks
++
++    def test_frames(self):
++        for colors in (2, 16, 17, 32):
++            for seed in range(4):
++                clips, frames = self.sample(colors, seed)
++                data = pack(clips, {"idle": [0], "speaking": [1]}, colors, seed)
++                self.assertEqual(self.run_on("check", data), b"ok\n")
++                self.assertEqual(self.run_on("decode", data), b"".join(cells for cells, _ in frames))
++
++    def test_refused(self):
++        clips, _ = self.sample(20)
++        good = pack(clips, {"idle": [0], "speaking": [1]})
++        first = 156 + 8 * 2
++        for at, value, why in (
++            (8, len(good) + 1, b"bad header"), (16, 32, b"bad header"), (18, 33, b"bad header"), (19, 0, b"bad header"),
++            (120, 255, b"no idle clip"), (120, 2, b"bad state list"), (121, 7, b"bad state list"),
++            (160, 9, b"bad clip"), (161, 0, b"bad clip"), (161, 2, b"bad clip"),
++            (first + 4, 0, b"bad frame"), (first + 6, 1, b"bad frame"), (first + 1, 0xFF, b"bad frame"),
++        ):
++            data = bytearray(good)
++            size = 4 if at == 8 else 1
++            data[at:at + size] = value.to_bytes(size, "little")
++            self.assertEqual(self.run_on("check", bytes(data)).strip(), why, (at, value))
++        self.assertEqual(self.run_on("check", good[:100]).strip(), b"too short")
++
++    def test_damage(self):
++        clips, _ = self.sample(20)
++        self.assertGreater(int(self.run_on("fuzz", pack(clips, {"idle": [0], "speaking": [1]}))), 100)
++
++    def test_play(self):
++        rng, solid = random.Random(2), lambda: (picture(rng, 20), 0)
++        clips = [
++            (LOOP, 1, [100, 200, 100], [solid() for _ in range(3)]),    # 0 to 2: idle
++            (LOOP, 1, [100, 100], [solid() for _ in range(2)]),         # 3, 4: working
++            (LOOP, 1, [100, 100], [solid() for _ in range(2)]),         # 5, 6: working's other clip
++            (HOLD, 1, [100, 100, 100], [solid() for _ in range(3)]),    # 7 to 9: boot
++            (LEVEL, 3, [100, 100], [solid() for _ in range(6)]),        # 10 to 15: listening
++        ]
++        data = pack(clips, {"idle": [0], "working": [1, 2], "boot": [3], "listening": [4]})
++        boot, idle, listening, thinking, error = 0, 1, 2, 3, 5
++
++        def play(*moments) -> list[int]:
++            text = "\n".join("%d %d %d %d %d" % m for m in moments)
++            return [int(n) for n in self.run_on("play", data, text).split()]
++
++        # Once, then its last frame; idle from its start; round again.
++        self.assertEqual(play((boot, 0, 0, 0, 0), (boot, 0, 0, 0, 150), (boot, 0, 0, 0, 900), (idle, 0, 0, 0, 1000),
++                              (idle, 0, 0, 0, 1150), (idle, 0, 0, 0, 1350), (idle, 0, 0, 0, 1450)), [7, 8, 9, 0, 1, 2, 0])
++        # Clips of one state take turns.
++        self.assertEqual(play((thinking, 1, 0, 0, 0), (thinking, 1, 0, 0, 150), (thinking, 1, 0, 0, 250),
++                              (thinking, 1, 0, 0, 350), (thinking, 1, 0, 0, 450)), [3, 4, 5, 6, 3])
++        # How loud the microphone hears picks among a moment's looks.
++        self.assertEqual(play((listening, 0, 0, 0, 0), (listening, 0, 0, 30, 50), (listening, 0, 0, 100, 120)), [10, 11, 15])
++        # No clip: thinking borrows working's, the others idle's. Petted, too, while there's no happy one.
++        self.assertEqual(play((thinking, 0, 0, 0, 0), (error, 0, 0, 0, 100), (idle, 0, 90, 0, 250)), [3, 0, 1])
++        # After a long pause it starts its round again and doesn't race through the past.
++        self.assertEqual(play((idle, 0, 0, 0, 0), (idle, 0, 0, 0, 60_000)), [0, 0])
++
++
++if __name__ == "__main__":
++    unittest.main()
 diff --git a/esp32/tests/test_muse_full_reply.py b/esp32/tests/test_muse_full_reply.py
 index 69cac34f..212470b4 100644
 --- a/esp32/tests/test_muse_full_reply.py
@@ -10484,6 +11783,19 @@ index 00000000..0d5da7db
 +
 +if __name__ == "__main__":
 +    unittest.main()
+diff --git a/esp32/tests/test_owner_data.py b/esp32/tests/test_owner_data.py
+index b3539fc5..46adc6d0 100644
+--- a/esp32/tests/test_owner_data.py
++++ b/esp32/tests/test_owner_data.py
+@@ -59,7 +59,7 @@ HEADERS = ["esp_log.h", "esp_partition.h", "nvs.h", "freertos/FreeRTOS.h", "free
+ 
+ # The partitions an owner change erases: the owner's. Any other a table holds is the unit's or a vendor's
+ # (MUSE_KEEP_PARTITIONS, or firmware state and NVS by subtype).
+-OWNER_PARTITIONS = {"apps", "files", "mg_queue", "coredump"}
++OWNER_PARTITIONS = {"apps", "files", "mg_queue", "coredump", "avatar"}
+ APP_SUBTYPES = {"factory": 0x00, "test": 0x20, **{f"ota_{n}": 0x10 + n for n in range(16)}}
+ DATA_SUBTYPES = {"ota": 0, "phy": 1, "nvs": 2, "coredump": 3, "nvs_keys": 4, "efuse": 5, "undefined": 6,
+                  "esphttpd": 0x80, "fat": 0x81, "spiffs": 0x82, "littlefs": 0x83}
 diff --git a/esp32/tests/test_t8_c3_wires.py b/esp32/tests/test_t8_c3_wires.py
 new file mode 100644
 index 00000000..7cf6eea4
@@ -11320,12 +12632,367 @@ index 00000000..8c5714e9
 +                                  1ULL << 23 | 1ULL << 25 | 1ULL << 32 | 1ULL << 33;
 +#define SERIAL_DA_PLACA Serial
 +#define SPI_DAS_TELAS HSPI
+diff --git a/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/MuseSuperMini.ino b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/MuseSuperMini.ino
+new file mode 100644
+index 00000000..568da84e
+--- /dev/null
++++ b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/MuseSuperMini.ino
+@@ -0,0 +1,118 @@
++/*
++ * MUSE NO ESP32-C3 SUPER MINI, com os dois displays do Devil's Eye, gravado pela IDE do Arduino
++ *
++ * Este sketch instala o Muse, da Meta, já compilado. Na primeira vez que a
++ * placa liga ele guarda os ajustes abaixo, deixa o Muse na área de espera da
++ * flash e reinicia: o bootloader desta pasta o abre por cima do próprio sketch.
++ * Quer mudar um ajuste? Mude aqui e grave de novo: o pareamento e o Wi-Fi
++ * continuam como estavam.
++ *
++ * NA IDE (núcleo esp32 da Espressif, 4.0.0), menu Ferramentas:
++ *   Placa ............................... ESP32C3 Dev Module
++ *   Partition Scheme .................... Custom
++ *   Flash Size .......................... 4MB (32Mb)
++ *   Flash Mode .......................... QIO
++ *   Erase All Flash Before Sketch Upload  Disabled
++ * O resto fica como está.
++ *
++ * NA PLACA:
++ *   1. O carregamento não começa? Segure BOOT, aperte e solte RST, solte BOOT.
++ *   2. Os displays e o microfone são de 3,3 V: VCC no pino 3.3, nunca no 5V.
++ *   3. Depois de carregar, não desligue: o anel enche, aparece NAO DESLIGUE por
++ *      uns 20 segundos e o Muse abre sozinho.
++ *
++ * Depois, siga os dois QR codes do display 2 com o celular: eles pegam o seu
++ * código do Muse e o entregam à placa. O código nunca deve ser escrito neste arquivo.
++ */
++#include "src/fios.h"
++#include "src/instalador.h"
++
++// ============================== SEUS AJUSTES ===============================
++
++// Displays GC9A01, em 3,3 V
++const int  TELA_SCK         = 6;      // SCL dos dois displays
++const int  TELA_MOSI        = 7;      // SDA dos dois displays
++const int  TELA_DC          = 1;      // DC dos dois displays
++const int  TELA_RESET       = 3;      // RES dos dois displays
++const int  CS_TELA_1        = 10;     // CS do display 1, o do avatar
++const int  CS_TELA_2        = 20;     // CS do display 2, o das informações. Quem já ligou no 8, como no T8-C3, põe 8: só o LED azul pisca junto
++const int  TELA_MHZ         = 40;     // com fios longos e imagem com chuvisco, baixe para 27 ou 20
++const bool DESCOBRIR_FIOS   = false;  // true: não sabe qual fio é qual? Ligue SCL, SDA, DC e RES em qualquer ordem (README)
++const bool TROCAR_TELAS     = false;  // true: o avatar vai para o display 2
++const int  GIRO_TELA_1      = 0;      // quartos de volta no sentido horário: 0, 1, 2 ou 3
++const int  GIRO_TELA_2      = 0;
++const int  LUZ_DE_FUNDO     = -1;     // -1: a luz fica sempre acesa, ligada ao 3V3
++
++// Botão, entre o pino e o GND
++const int  BOTAO_FALAR      = 9;      // o botão BOOT da placa; um botão externo vai entre o 9 e o GND
++const int  BOTAO_MENU       = -1;     // -1: um botão só, toque ou segurar
++
++// Voz opcional: microfone INMP441, em 3,3 V
++const bool VOZ              = true;   // sem o microfone ligado pode ficar true; false libera os pinos
++const int  MIC_SCK          = 4;
++const int  MIC_WS           = 2;
++const int  MIC_SD           = 5;
++
++// Força do Wi-Fi, em quartos de dBm. A antena de muitas Super Mini não aguenta a força toda, e a rede cai: 34 são
++// 8,5 dBm, o valor que costuma resolver. Sinal fraco com a rede firme? Experimente 60, e depois 0, que é a do chip
++const int  POTENCIA_WIFI    = 34;
++
++// Fuso horário, em minutos: Brasília é -180
++const int  FUSO_MINUTOS     = -180;
++
++// Atualizações pela internet, dos releases do seu repositório no GitHub:
++// 0: só quando você pedir   1: avisa no display e espera o botão   2: instala sozinha às 3h
++const int  ATUALIZACAO      = 1;
++
++// true: apaga tudo ao instalar (pareamento, Wi-Fi, token) e começa do zero
++const bool APAGAR_TUDO      = false;
++
++// ===========================================================================
++
++// O nome de cada ajuste dentro do Muse. PINO: conferido abaixo.
++constexpr Ajuste AJUSTES[] = {
++  { "sck",       TELA_SCK, PINO },
++  { "mosi",      TELA_MOSI, PINO },
++  { "dc",        TELA_DC, PINO },
++  { "rst",       TELA_RESET, PINO },
++  { "cs1",       CS_TELA_1, PINO },
++  { "cs2",       CS_TELA_2, PINO },
++  { "spi_mhz",   TELA_MHZ },
++  { "swap",      TROCAR_TELAS },
++  { "turn1",     GIRO_TELA_1 },
++  { "turn2",     GIRO_TELA_2 },
++  { "backlight", LUZ_DE_FUNDO, PINO },
++  { "talk",      BOTAO_FALAR, PINO },
++  { "menu",      BOTAO_MENU, PINO },
++  { "voice",     VOZ },
++  { "mic_bclk",  MIC_SCK, PINO, VOZ },
++  { "mic_ws",    MIC_WS, PINO, VOZ },
++  { "mic_sd",    MIC_SD, PINO, VOZ },
++  { "battery",   false },
++  { "board",     1 },
++  { "wifi_power", POTENCIA_WIFI },
++  { "utc_min",   FUSO_MINUTOS },
++  { "update",    ATUALIZACAO },
++};
++
++// Um ajuste impossível para aqui, na compilação, e não na placa.
++static_assert(pinosLivres(AJUSTES), "Ha um pino que esta placa nao tem livre. Use de 1 a 10, 20 ou 21.");
++static_assert(pinosSemRepeticao(AJUSTES), "O mesmo pino esta em dois ajustes.");
++static_assert(TELA_SCK >= 0 && TELA_MOSI >= 0 && TELA_DC >= 0 && TELA_RESET >= 0 && CS_TELA_1 >= 0 && CS_TELA_2 >= 0, "As telas precisam dos seis pinos.");
++static_assert(BOTAO_FALAR >= 0, "BOTAO_FALAR precisa de um pino.");
++static_assert(!VOZ || (MIC_SCK >= 0 && MIC_WS >= 0 && MIC_SD >= 0), "Com VOZ em true, o microfone precisa dos tres pinos.");
++static_assert(TELA_MHZ >= 10 && TELA_MHZ <= 80, "TELA_MHZ vai de 10 a 80.");
++static_assert(GIRO_TELA_1 >= 0 && GIRO_TELA_1 <= 3 && GIRO_TELA_2 >= 0 && GIRO_TELA_2 <= 3, "Os giros vao de 0 a 3.");
++static_assert(POTENCIA_WIFI == 0 || (POTENCIA_WIFI >= 8 && POTENCIA_WIFI <= 84), "POTENCIA_WIFI e 0, ou de 8 a 84.");
++static_assert(ATUALIZACAO >= 0 && ATUALIZACAO <= 2, "ATUALIZACAO e 0, 1 ou 2.");
++static_assert(FUSO_MINUTOS >= -720 && FUSO_MINUTOS <= 840, "FUSO_MINUTOS vai de -720 a 840.");
++
++void setup() {
++  if (DESCOBRIR_FIOS) {
++    descobrirFiosEInstalar(AJUSTES, APAGAR_TUDO);
++  }
++  instalarMuse(AJUSTES, APAGAR_TUDO);  // no fim a placa reinicia, já com o Muse
++}
++
++void loop() {
++}
+diff --git a/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
+new file mode 100644
+index 00000000..2ea8a861
+--- /dev/null
++++ b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
+@@ -0,0 +1,225 @@
++<!--
++Copyright (c) Meta Platforms, Inc. and affiliates.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++-->
++
++# Muse no ESP32-C3 Super Mini pela IDE do Arduino
++
++`MuseSuperMini.ino` instala o Muse no ESP32-C3 Super Mini, de 4 MB, com os dois
++displays redondos GC9A01 do Devil's Eye. Você só usa a IDE do Arduino com o núcleo
++**esp32 4.0.0** da Espressif.
++
++**O que ele é:** um instalador. O Muse não compila dentro da IDE, então vai pronto,
++comprimido, dentro do sketch. Os 4 MB têm lugar para um programa só. Por isso o
++sketch deixa o Muse em uma área de espera, e o `bootloader.bin` desta pasta o abre
++por cima do próprio sketch.
++
++**É o mesmo Muse do T8-C3**, com três ajustes diferentes no `.ino`: o CS do display 2,
++a força do Wi-Fi e o nome da placa.
++
++**Testado:** a compilação com o núcleo 4.0.0 e a instalação inteira no emulador de
++ESP32-C3 da Espressif. **Ainda não testado:** a placa real.
++
++## 1. Ligar os fios
++
++Com tudo desligado da energia. Os displays são de **3,3 V**: nada deles vai no pino
++**5V**.
++
++Siga o nome impresso ao lado de cada pino. Virando a placa, as duas colunas trocam de
++lado.
++
++| Displays | Super Mini | |
++| --- | --- | --- |
++| SCL | 6 | os dois displays no mesmo pino |
++| SDA | 7 | os dois |
++| DC | 1 | os dois |
++| RES | 3 | os dois |
++| CS do display 1 | 10 | só ele |
++| CS do display 2 | 20 | só ele |
++| VCC | 3.3 | os dois |
++| GND | G | os dois |
++
++| Microfone INMP441, opcional | Super Mini |
++| --- | --- |
++| VDD | 3.3 |
++| GND e L/R | G |
++| SCK | 4 |
++| WS | 2 |
++| SD | 5 |
++
++O botão é o **BOOT** da própria placa. Quer um botão externo? Ligue-o entre **9** e
++**G**, sem resistor. Sobram livres o 0, o 8 e o 21.
++
++- **Já ligou como no T8-C3?** Funciona também: só o CS do display 2 é diferente. Deixe-o
++  no 8 e ponha `CS_TELA_2 = 8`. O LED azul da placa pisca junto com a imagem, sem mal.
++- **A antena precisa de espaço.** É a pecinha na ponta oposta ao USB. Deixe-a longe dos
++  fios, de metal e das costas dos displays.
++- **Energia.** Os dois displays e o Wi-Fi saem do regulador pequeno desta placa. Use um
++  bom cabo e um carregador de 1 A ou mais, e não pendure mais nada no 3.3.
++- Fios de até 15 cm. Com imagem chuviscada, baixe `TELA_MHZ` para 27 ou 20.
++
++### O Wi-Fi desta placa
++
++Muitas Super Mini perdem a rede quando transmitem na força máxima, por causa da antena.
++Por isso o sketch limita a força em 8,5 dBm (`POTENCIA_WIFI = 34`, em quartos de dBm),
++o valor que costuma resolver. O preço é um alcance menor: deixe-a perto do roteador.
++Se a rede fica firme mas o sinal é fraco, experimente 60 e depois 0, que é a força toda.
++
++### Qual fio do display é qual?
++
++Os cabos do Devil's Eye têm 7 fios: dois de energia e cinco de sinal. Dá para
++descobrir tudo com o multímetro em continuidade, a placa antiga **fora da fonte**,
++e os cabos ainda encaixados nela:
++
++1. O fio que apita com o pad **GND** da placa antiga é o GND.
++2. O fio que apita com o pad **3.3V** é o VCC. Se algum apitar com o **+12V**, pare:
++   ele não pode ir para a Super Mini.
++3. O fio que você cortou e soldou no pad **P20** é o CS do display 2. No outro cabo, o
++   CS é o fio da mesma cor.
++4. Sobram quatro: SCL, SDA, DC e RES. Ligue-os em 6, 7, 1 e 3 **em qualquer
++   ordem**, a mesma nos dois displays, e ponha `DESCOBRIR_FIOS = true` no `.ino`.
++
++O sketch então tenta as 24 ordens possíveis, 3 segundos cada. Quando a certa chega,
++os displays mostram qual pino é qual e pedem que você aperte o botão. Anote, aperte
++de novo e a instalação segue sozinha. Depois copie os quatro números para o alto do
++`.ino` e volte para `DESCOBRIR_FIOS = false`.
++
++Se nenhuma das 24 mostrar nada em mais de um minuto e meio, confira VCC, GND e CS.
++Se estiverem certos, o display pode ter queimado junto com a placa antiga.
++
++## 2. Abrir
++
++Extraia o `.zip` inteiro e abra `MuseSuperMini/MuseSuperMini.ino`. Os outros arquivos da pasta
++fazem parte do sketch: não separe o `.ino` deles.
++
++## 3. Escolher no menu Ferramentas
++
++| Menu | Escolha |
++| --- | --- |
++| Placa | ESP32C3 Dev Module |
++| Partition Scheme | **Custom** |
++| Flash Size | 4MB (32Mb) |
++| Flash Mode | QIO |
++| Erase All Flash Before Sketch Upload | **Disabled** |
++| Porta | a que aparece ao ligar a placa |
++
++O resto fica como está. Se ligar o Erase All Flash, cada gravação apaga o
++pareamento, o Wi-Fi e o token.
++
++## 4. Gravar
++
++1. Ligue o cabo USB-C no computador. Precisa ser um cabo de dados.
++2. Clique em **Carregar**. Se ficar em "Connecting...", segure **BOOT**, aperte e
++   solte **RST**, solte **BOOT** e carregue de novo. Neste caso, no fim da gravação,
++   aperte **RST** uma vez.
++3. Os displays mostram "COPIANDO" com um anel enchendo e depois "NAO DESLIGUE". Em
++   uns 20 segundos o Muse aparece sozinho. Se a energia cair no meio, ele recomeça
++   na próxima vez que ligar.
++
++O Monitor Serial mostra os mesmos passos.
++
++## 5. Token e pareamento
++
++1. Aponte a câmera do celular para o QR code do **Passo 1**, no display 2. No site,
++   entre com a conta do app Muse, aceite os termos, toque em **Generate token** e
++   em **Copy**.
++2. Aponte para o QR code do **Passo 2**. O celular entra na rede da placa e a
++   página abre sozinha: cole o código e envie. Se ela não abrir, vá a
++   `http://192.168.4.1`. A placa guarda o código e reinicia.
++3. No app Muse, em **Ajustes, Dispositivos, Modo desenvolvedor**, permita
++   dispositivos da comunidade. Depois toque em adicionar e escolha o nome que
++   aparece no painel.
++4. Quando a placa mostrar "Parear agora?", dê um toque no botão BOOT.
++5. Escolha uma rede Wi-Fi de 2,4 GHz no app.
++
++**O token é um segredo.** Nunca o escreva no `.ino`. O sketch não contém token
++nenhum. Quem já usou o Devil's Eye pode criar outro token no site para esta placa.
++
++## O botão
++
++| Situação | Toque curto | Segurar |
++| --- | --- | --- |
++| Tela normal | abre o menu | grava a mensagem, soltar envia |
++| Menu | desce um item | escolhe o item |
++| "Parear agora?" | confirma | confirma só o primeiro pareamento |
++| Pergunta do Muse | próxima opção | responde com a opção marcada |
++| "Nova versão" | deixa para depois | instala |
++
++Não segure o BOOT enquanto liga a placa: é assim que ela entra em modo de gravação.
++Se acontecer, aperte RST.
++
++## O seu avatar
++
++A placa pode trocar o personagem original pelo avatar que você usa no app Muse, com
++todas as poses animadas. Quem faz isso é uma página, no Chrome ou no Edge de um
++computador: ela está na pasta `docs` do repositório que publica este sketch, e o
++endereço está no README de lá.
++
++1. Com a placa ligada, pareada e mostrando "Pronto", feche o Monitor Serial e abra a
++   página. Clique em **Conectar pela USB** e escolha a porta.
++2. **Capturar do meu Muse** traz a imagem e os vídeos do seu avatar pela conexão da
++   própria placa. A página converte tudo, cria as poses que o Muse não entrega e
++   mostra como fica.
++3. **Enviar para a placa**. O avatar aparece na hora, sem gravar firmware.
++
++Ele fica em uma área só dele na memória: continua lá sem energia e depois das
++atualizações. Refazer o pareamento o apaga, porque ele é do dono da placa.
++
++## Atualizações pela internet
++
++Funcionam quando o sketch veio dos releases do **seu** repositório no GitHub, que
++compila o Muse e assina com a sua chave. `ATUALIZACAO`, no alto do `.ino`, diz o que a
++placa faz ao achar uma versão nova:
++
++| Valor | Efeito |
++| --- | --- |
++| 0 | só procura quando você pedir |
++| 1 | avisa no display: segurar o botão instala, um toque deixa para depois (padrão) |
++| 2 | instala sozinha entre 3h e 5h |
++
++- Ela procura cada vez que liga, e uma vez por dia de madrugada. A memória não chega
++  para procurar com a conversa aberta, então de madrugada, ou quando você pede, ela
++  reinicia para isso e volta em meio minuto.
++- O arquivo é baixado, conferido e só então aberto por cima da versão atual. Baixar
++  leva perto de um minuto, e abrir uns 20 segundos, com "Não desligue" na tela.
++- Um arquivo com defeito, de outra placa ou com outra assinatura é recusado, e a
++  versão atual fica. Uma queda de energia na abertura só faz ela recomeçar.
++- **Não há volta automática** para a versão anterior: só cabe uma na flash. Se uma
++  versão sua ligar e não funcionar, grave a anterior pelo cabo.
++
++## Mudar um ajuste depois
++
++Mude no `.ino` e grave de novo. Pareamento, Wi-Fi e token continuam. Para começar do
++zero, ponha `APAGAR_TUDO = true`, grave uma vez, e volte para `false`.
++
++## Se algo der errado
++
++| Sinal | O que fazer |
++| --- | --- |
++| Nenhuma porta no computador | use um cabo de dados, e entre no modo de gravação com BOOT e RST |
++| "Sketch too big" | Partition Scheme em Custom |
++| O sketch carrega e os displays ficam apagados | `DESCOBRIR_FIOS = true` |
++| Os dois displays iguais | os dois CS estão no mesmo pino |
++| Avatar no display errado | `TROCAR_TELAS = true` |
++| Imagem de lado | `GIRO_TELA_1` ou `GIRO_TELA_2` |
++| "ERRO" no display | o Monitor Serial diz o motivo |
++| "bootloader desta placa não é o do Muse" | abra o `.ino` de dentro da pasta completa, com o `bootloader.bin` |
++| A rede não conecta ou cai | placa perto do roteador, antena livre, `POTENCIA_WIFI = 34` ou menos |
++| Reinicia ou diz "A tensão caiu" | outro cabo ou carregador, de 1 A ou mais |
++| O avatar para por instantes | normal: ele cede a memória para a conversa |
++
++## Gerar o sketch de novo
++
++Ele sai junto com o do T8-C3: veja o fim do README dele, em
++`esp32/tools/muse/devils_eye_arduino/MuseT8C3`, no SDK.
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/MuseT8C3.ino b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/MuseT8C3.ino
 new file mode 100644
-index 00000000..5c9dce74
+index 00000000..d839c9a6
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/MuseT8C3.ino
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,123 @@
 +/*
 + * MUSE NO LILYGO T8-C3, com os dois displays do Devil's Eye, gravado pela IDE do Arduino
 + *
@@ -11387,6 +13054,9 @@ index 00000000..5c9dce74
 +// Bateria de lítio de 1 célula no conector da placa
 +const bool BATERIA          = false;  // true: a carga aparece no display 2. Sem bateria, a leitura não vale
 +
++// Força do Wi-Fi, em quartos de dBm: 0 é a do chip (até 20 dBm). 34 são 8,5 dBm
++const int  POTENCIA_WIFI    = 0;
++
 +// Fuso horário, em minutos: Brasília é -180
 +const int  FUSO_MINUTOS     = -180;
 +
@@ -11419,6 +13089,8 @@ index 00000000..5c9dce74
 +  { "mic_ws",    MIC_WS, PINO, VOZ },
 +  { "mic_sd",    MIC_SD, PINO, VOZ },
 +  { "battery",   BATERIA },
++  { "board",     0 },
++  { "wifi_power", POTENCIA_WIFI },
 +  { "utc_min",   FUSO_MINUTOS },
 +  { "update",    ATUALIZACAO },
 +};
@@ -11431,6 +13103,7 @@ index 00000000..5c9dce74
 +static_assert(!VOZ || (MIC_SCK >= 0 && MIC_WS >= 0 && MIC_SD >= 0), "Com VOZ em true, o microfone precisa dos tres pinos.");
 +static_assert(TELA_MHZ >= 10 && TELA_MHZ <= 80, "TELA_MHZ vai de 10 a 80.");
 +static_assert(GIRO_TELA_1 >= 0 && GIRO_TELA_1 <= 3 && GIRO_TELA_2 >= 0 && GIRO_TELA_2 <= 3, "Os giros vao de 0 a 3.");
++static_assert(POTENCIA_WIFI == 0 || (POTENCIA_WIFI >= 8 && POTENCIA_WIFI <= 84), "POTENCIA_WIFI e 0, ou de 8 a 84.");
 +static_assert(ATUALIZACAO >= 0 && ATUALIZACAO <= 2, "ATUALIZACAO e 0, 1 ou 2.");
 +static_assert(FUSO_MINUTOS >= -720 && FUSO_MINUTOS <= 840, "FUSO_MINUTOS vai de -720 a 840.");
 +
@@ -11445,10 +13118,10 @@ index 00000000..5c9dce74
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
 new file mode 100644
-index 00000000..cdcd0c33
+index 00000000..f370aa9c
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,221 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -11597,6 +13270,23 @@ index 00000000..cdcd0c33
 +Não segure o BOOT enquanto liga a placa: é assim que ela entra em modo de gravação.
 +Se acontecer, aperte RST.
 +
++## O seu avatar
++
++A placa pode trocar o personagem original pelo avatar que você usa no app Muse, com
++todas as poses animadas. Quem faz isso é uma página, no Chrome ou no Edge de um
++computador: ela está na pasta `docs` do repositório que publica este sketch, e o
++endereço está no README de lá.
++
++1. Com a placa ligada, pareada e mostrando "Pronto", feche o Monitor Serial e abra a
++   página. Clique em **Conectar pela USB** e escolha a porta.
++2. **Capturar do meu Muse** traz a imagem e os vídeos do seu avatar pela conexão da
++   própria placa. A página converte tudo, cria as poses que o Muse não entrega e
++   mostra como fica.
++3. **Enviar para a placa**. O avatar aparece na hora, sem gravar firmware.
++
++Ele fica em uma área só dele na memória: continua lá sem energia e depois das
++atualizações. Refazer o pareamento o apaga, porque ele é do dono da placa.
++
 +## Atualizações pela internet
 +
 +Funcionam quando o sketch veio dos releases do **seu** repositório no GitHub, que
@@ -11636,6 +13326,7 @@ index 00000000..cdcd0c33
 +| Imagem de lado | `GIRO_TELA_1` ou `GIRO_TELA_2` |
 +| "ERRO" no display | o Monitor Serial diz o motivo |
 +| "bootloader desta placa não é o do Muse" | abra o `.ino` de dentro da pasta completa, com o `bootloader.bin` |
++| O Wi-Fi cai com o roteador perto | `POTENCIA_WIFI = 34` |
 +| Reinicia ou diz "A tensão caiu" | outro cabo ou carregador, de 1 A ou mais |
 +| O avatar para por instantes | normal: ele cede a memória para a conversa |
 +
@@ -11649,11 +13340,12 @@ index 00000000..cdcd0c33
 +python3 tools/muse/devils_eye_arduino/make_sketch.py build-muse-lilygo-t8-c3
 +```
 +
-+O resultado é `MuseT8C3.zip`, na pasta da compilação. O README da placa, em
++O resultado são `MuseT8C3.zip` e `MuseSuperMini.zip`, na pasta da compilação: o Muse é
++o mesmo, e só o `.ino` muda. O README da placa, em
 +`esp32/devices/lilygo-t8-c3.md`, explica a memória, a flash e as escolhas de pinos.
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/fios.cpp b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/fios.cpp
 new file mode 100644
-index 00000000..68da4d0b
+index 00000000..7ae936a0
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/fios.cpp
 @@ -0,0 +1,117 @@
@@ -11764,7 +13456,7 @@ index 00000000..68da4d0b
 +    }
 +    n = (n + ORDENS - 1) % ORDENS;  // o aperto veio tarde: era a ordem anterior
 +  }
-+  SERIAL_DA_PLACA.println("\nOs fios estão assim. Copie para o MuseT8C3.ino e ponha DESCOBRIR_FIOS em false:");
++  SERIAL_DA_PLACA.println("\nOs fios estão assim. Copie para o alto do arquivo .ino e ponha DESCOBRIR_FIOS em false:");
 +  for (int i = 0; i < FIOS; i++) {
 +    SERIAL_DA_PLACA.printf("const int  %s = %d;\n", QUAIS[i].no_ino, certo[i]);
 +    for (size_t j = 0; j < quantos; j++) {
@@ -11861,7 +13553,7 @@ index 00000000..9b61aaae
 +#endif
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/instalador.cpp b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/instalador.cpp
 new file mode 100644
-index 00000000..c2149b61
+index 00000000..a77f854c
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/instalador.cpp
 @@ -0,0 +1,117 @@
@@ -11920,7 +13612,7 @@ index 00000000..c2149b61
 +  if (r.done == OTA_STAGE_WAITING) {
 +    apagar(stage, 0, SETOR);
 +    erro("o bootloader desta placa não é o do Muse. O arquivo bootloader.bin precisa estar na mesma pasta do "
-+         "MuseT8C3.ino. Grave de novo a partir da pasta completa.");
++         "arquivo .ino. Grave de novo a partir da pasta completa.");
 +  }
 +  if (r.done == OTA_STAGE_DAMAGED) {
 +    apagar(stage, 0, SETOR);
@@ -11953,7 +13645,7 @@ index 00000000..c2149b61
 +  const auto pino = [&](const char *nome) { return valor(ajustes, quantos, nome); };
 +  SERIAL_DA_PLACA.begin(115200);
 +  SERIAL_DA_PLACA.setTxTimeoutMs(20);  // sem ninguém lendo a porta USB, não espera
-+  SERIAL_DA_PLACA.printf("\n\nInstalador do Muse %s para o LILYGO T8-C3\n", MUSE_VERSAO);
++  SERIAL_DA_PLACA.printf("\n\nInstalador do Muse %s para o %s\n", MUSE_VERSAO, pino("board") ? "ESP32-C3 Super Mini" : "LILYGO T8-C3");
 +  telaIniciar({ .sck = pino("sck"), .mosi = pino("mosi"), .dc = pino("dc"), .reset = pino("rst"), .cs1 = pino("cs1"),
 +                .cs2 = pino("cs2"), .luz = pino("backlight") },
 +              pino("turn1"), pino("turn2"));
@@ -11984,7 +13676,7 @@ index 00000000..c2149b61
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/placa.h b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/placa.h
 new file mode 100644
-index 00000000..35ff5265
+index 00000000..eaa69f1d
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/placa.h
 @@ -0,0 +1,33 @@
@@ -12004,13 +13696,13 @@ index 00000000..35ff5265
 + * limitations under the License.
 + */
 +
-+/* O LILYGO T8-C3, para os arquivos comuns às duas placas. */
++/* O LILYGO T8-C3 e o ESP32-C3 Super Mini, para os arquivos comuns a todas as placas. */
 +#pragma once
 +
 +#include <Arduino.h>
 +#include <HWCDC.h>
 +
-+/* Os pinos dos conectores laterais. O 0 mede a bateria, e do 11 ao 19 estão a flash e o USB. */
++/* Os pinos dos conectores laterais. No T8-C3 o 0 mede a bateria, e nas duas do 11 ao 19 estão a flash e o USB. */
 +constexpr uint64_t PINOS_LIVRES = 1ULL << 1 | 1ULL << 2 | 1ULL << 3 | 1ULL << 4 | 1ULL << 5 | 1ULL << 6 | 1ULL << 7 |
 +                                  1ULL << 8 | 1ULL << 9 | 1ULL << 10 | 1ULL << 20 | 1ULL << 21;
 +/* A porta USB do próprio ESP32-C3. Com "USB CDC On Boot" em Disabled, o padrão, o núcleo do Arduino não a cria. */
@@ -12566,10 +14258,10 @@ index 00000000..d9296dbf
 +void telaLinhas(uint16_t cor, const char *const linhas[], int n);
 diff --git a/esp32/tools/muse/devils_eye_arduino/make_sketch.py b/esp32/tools/muse/devils_eye_arduino/make_sketch.py
 new file mode 100755
-index 00000000..a1183cd3
+index 00000000..270b2509
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/make_sketch.py
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,180 @@
 +#!/usr/bin/env python3
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
@@ -12584,7 +14276,8 @@ index 00000000..a1183cd3
 +# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 +# See the License for the specific language governing permissions and
 +# limitations under the License.
-+"""The Arduino IDE sketch that installs a Muse build on an LL-CARDIS-M or a LILYGO T8-C3 (each folder's README.md).
++"""The Arduino IDE sketches that install a Muse build on an LL-CARDIS-M, a LILYGO T8-C3 or an ESP32-C3 Super Mini (each
++folder's README.md).
 +
 +    idf.py -B build-muse-ll-cardis-m-arduino ... build   (MuseDevilsEye/README.md has the whole line)
 +    python3 tools/muse/devils_eye_arduino/make_sketch.py build-muse-ll-cardis-m-arduino
@@ -12593,8 +14286,9 @@ index 00000000..a1183cd3
 +    python3 tools/muse/devils_eye_arduino/make_sketch.py build-muse-lilygo-t8-c3
 +
 +leaves the sketch's folder and its .zip in the build directory: the board's
-+sketch, the build's own bootloader.bin, and its app inside src/firmware.c. The
-+T8-C3's app must be signed, with the key its updates will be: --app names it
++sketch, the build's own bootloader.bin, and its app inside src/firmware.c. A
++T8-C3 build makes the Super Mini's too: it's the same app, and the sketches
++differ in the settings they leave the unit. The app must be signed, with the key its updates will be: --app names it
 +where the build didn't do that.
 +"""
 +from __future__ import annotations
@@ -12626,8 +14320,9 @@ index 00000000..a1183cd3
 +DEVILS_EYE = Board("MuseDevilsEye", {"CONFIG_MUSE_BOARD_LL_CARDIS_M=y", "CONFIG_PARTITION_TABLE_OFFSET=0x8000"}, 0,
 +                   0x3F0000,   # the smaller of partitions.csv's two slots: updates go to either
 +                   0x7000)     # from 0x1000 to the partition table
-+T8_C3 = Board("MuseT8C3", {"CONFIG_MUSE_BOARD_LILYGO_T8_C3=y"}, 5, 0x278000, 0x8000)
-+STAGE_MAX = 0x170000 - 4096    # partitions_lilygo_t8_c3.csv's `stage`, less the record
++T8_C3 = Board("MuseT8C3", {"CONFIG_MUSE_BOARD_LILYGO_T8_C3=y"}, 5, 0x268000, 0x8000)
++STAGE_MAX = 0x168000 - 4096    # partitions_lilygo_t8_c3.csv's `stage`, less the record
++SUPER_MINI = T8_C3._replace(name="MuseSuperMini")   # its .ino and README; the rest is MuseT8C3's
 +LICENSE = "".join(f" * {line}".rstrip() + "\n" for line in """Copyright (c) Meta Platforms, Inc. and affiliates.
 +
 +Licensed under the Apache License, Version 2.0 (the "License");
@@ -12699,19 +14394,26 @@ index 00000000..a1183cd3
 +            f"const unsigned char MUSE_ARQUIVO[] =\n{c_string(staged)};\n")
 +
 +
-+def make(build: Path, app: Path | None = None) -> Path:
++def make(build: Path, app: Path | None = None) -> list[Path]:
++    """The archives of the sketches the build is for."""
 +    board = board_of((build / "sdkconfig").read_text(encoding="utf-8"))
 +    bootloader = (build / "bootloader" / "bootloader.bin").read_bytes()
 +    if len(bootloader) > board.bootloader_max:
 +        raise ValueError(f"the bootloader has {len(bootloader)} bytes, and {board.bootloader_max} fit")
 +    image = (app or build / "muse-gadget.bin").read_bytes()
 +    source = staged_c(image) if board is T8_C3 else firmware_c(image)
++    return [make_one(build, one, bootloader, source) for one in ((T8_C3, SUPER_MINI) if board is T8_C3 else (board,))]
++
++
++def make_one(build: Path, board: Board, bootloader: bytes, source: str) -> Path:
 +    sketch = build / board.name
 +    shutil.rmtree(sketch, ignore_errors=True)
 +    shutil.copytree(HERE / board.name, sketch)
++    if board is SUPER_MINI:
++        shutil.copytree(HERE / T8_C3.name / "src", sketch / "src")
 +    for shared in sorted((HERE / "comum").iterdir()):
 +        shutil.copy(shared, sketch / "src")
-+    if board is T8_C3:
++    if board.chip == T8_C3.chip:
 +        shutil.copy(ESP32 / "partitions_lilygo_t8_c3.csv", sketch / "partitions.csv")
 +        shutil.copy(ESP32 / "bootloader_components" / "ota_stage" / "include" / "ota_stage.h", sketch / "src")
 +    (sketch / "bootloader.bin").write_bytes(bootloader)
@@ -12729,11 +14431,12 @@ index 00000000..a1183cd3
 +    parser.add_argument("--app", type=Path, help="the app image, where it isn't the build's muse-gadget.bin")
 +    args = parser.parse_args()
 +    try:
-+        archive = make(args.build, args.app)
++        archives = make(args.build, args.app)
 +    except (OSError, ValueError) as err:
 +        print(f"make_sketch: {err}", file=sys.stderr)
 +        return 1
-+    print(f"{archive} ({archive.stat().st_size} bytes)")
++    for archive in archives:
++        print(f"{archive} ({archive.stat().st_size} bytes)")
 +    return 0
 +
 +

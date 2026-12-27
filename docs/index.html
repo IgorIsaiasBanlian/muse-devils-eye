@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Avatar do Muse na sua placa</title>
+<link rel="stylesheet" href="estilo.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%231d5a5f'/%3E%3Cpath d='M9 12h4v5H9zM19 12h4v5h-4zM12 21h8v2h-8z' fill='%23fff'/%3E%3C/svg%3E">
+</head>
+<body>
+<aside class="bancada">
+  <h1>Avatar do Muse na sua placa</h1>
+  <div class="displays">
+    <canvas id="principal" class="display" width="240" height="240" role="img" aria-label="Display 1, com o avatar"></canvas>
+    <canvas id="painel" class="display menor" width="240" height="240" role="img" aria-label="Display 2, com o painel"></canvas>
+  </div>
+  <fieldset class="estados" id="estados"><legend>Ver o avatar</legend></fieldset>
+  <p class="cabo" id="cabo" role="status">Placa desconectada</p>
+</aside>
+
+<main>
+  <section id="etapa1">
+    <h2>Ligue a placa no computador</h2>
+    <p>Vale para o LILYGO T8-C3 e para o ESP32-C3 Super Mini, com o Muse 1.6.0 ou mais novo. Feche o Monitor Serial da IDE do Arduino antes.</p>
+    <p class="botoes"><button id="conectar" class="forte">Conectar pela USB</button> <button id="desconectar" hidden>Desconectar</button></p>
+    <p class="aviso" id="semSerial" hidden>Este navegador não acessa a porta USB. Abra esta página no Chrome ou no Edge, em um computador. Aqui você ainda pode criar o avatar e salvar o arquivo.</p>
+    <p class="erro" id="erroPlaca" role="alert" hidden></p>
+  </section>
+
+  <section id="etapa2">
+    <h2>Traga o seu avatar</h2>
+    <p>A placa pede ao seu Muse, pela conexão que ela já tem, a imagem e os vídeos do avatar que você usa no app. Leva alguns minutos, e o que chega fica guardado neste navegador.</p>
+    <p class="botoes"><button id="capturar" class="forte" disabled>Capturar do meu Muse</button> <label class="botao">Usar uma imagem ou vídeo<input type="file" id="deArquivo" accept="image/*,video/mp4,video/webm"></label> <label class="botao">Abrir um avatar salvo<input type="file" id="abrirSalvo" accept=".museavatar"></label></p>
+    <p id="porque" class="nota">Conecte a placa para capturar.</p>
+    <ul class="arquivos" id="arquivos"></ul>
+    <p class="erro" id="erroFonte" role="alert" hidden></p>
+  </section>
+
+  <section id="etapa3" inert>
+    <h2>Acerte o rosto e o tamanho</h2>
+    <p>Arraste as três marcas até os olhos e a boca. É por elas que a página faz o avatar piscar, sorrir e falar.</p>
+    <div class="ajuste">
+      <div class="rosto" id="rosto">
+        <canvas id="neutro" width="256" height="256" role="img" aria-label="O avatar parado, com as marcas do rosto"></canvas>
+        <button class="alca" id="alcaE" aria-label="Olho da esquerda. Use as setas para mover"></button>
+        <button class="alca" id="alcaD" aria-label="Olho da direita. Use as setas para mover"></button>
+        <button class="alca boca" id="alcaBoca" aria-label="Boca. Use as setas para mover"></button>
+      </div>
+      <div class="controles">
+        <label class="marca"><input type="checkbox" id="temOlhos" checked> Tem dois olhos à vista</label>
+        <label class="faixa">Largura dos olhos <input type="range" id="olho" min="6" max="40"></label>
+        <label class="faixa">Altura dos olhos <input type="range" id="olhoAlto" min="6" max="40"></label>
+        <label class="marca"><input type="checkbox" id="temBoca" checked> Tem boca</label>
+        <label class="faixa">Largura da boca <input type="range" id="bocaLarga" min="8" max="60"></label>
+        <label class="faixa" id="linhaQuadro">Quadro usado como base <input type="range" id="quadro" min="0" max="0" value="0"></label>
+        <hr>
+        <label class="faixa">Tamanho na tela <input type="range" id="tamanho" min="34" max="56" value="46"></label>
+        <label class="faixa">Posição, de cima para baixo <input type="range" id="altura" min="-10" max="6" value="0"></label>
+        <label class="faixa">Corte do fundo <input type="range" id="corte" min="0" max="80" value="26"></label>
+        <label class="faixa">Cores do personagem <input type="range" id="cores" min="8" max="24" value="24"></label>
+        <label class="faixa">Nitidez dos detalhes <input type="range" id="detalhe" min="0" max="30" value="12"></label>
+      </div>
+    </div>
+    <p class="aviso" id="notaRosto" hidden>A página não teve certeza de onde fica o rosto. Confira as três marcas antes de continuar.</p>
+    <p class="nota" id="notaFundo" hidden>O fundo desta imagem não é liso, então ele fica. Para o personagem aparecer solto, use uma imagem com fundo de uma cor só ou transparente.</p>
+  </section>
+
+  <section id="etapa4" inert>
+    <h2>Confira as poses</h2>
+    <p>As marcadas "do Muse" vieram dos vídeos do app. As marcadas "criada aqui" foram animadas a partir do seu personagem, porque o Muse não as entrega. Qualquer uma pode ser trocada por uma imagem, um GIF ou um vídeo seu.</p>
+    <ul class="poses" id="poses"></ul>
+    <details>
+      <summary>Usar desenhos novos para as poses, feitos em qualquer gerador de imagens</summary>
+      <p>Copie o pedido, mande junto com a imagem do seu avatar para o gerador que você já usa e traga aqui a folha que ele fizer. A página separa os seis desenhos e anima cada um.</p>
+      <pre id="pedido"></pre>
+      <p class="botoes"><button id="copiar">Copiar o pedido</button> <button id="baixarFoto">Baixar a imagem do avatar</button> <label class="botao">Abrir a folha com seis poses<input type="file" id="folha" accept="image/*"></label></p>
+    </details>
+    <p class="erro" id="erroPose" role="alert" hidden></p>
+  </section>
+
+  <section id="etapa5" inert>
+    <h2>Envie para a placa</h2>
+    <label class="nome">Nome do avatar <input id="nome" maxlength="28" value="Meu avatar" autocomplete="off"></label>
+    <p class="medida"><meter id="espaco" min="0" max="98304" value="0"></meter> <span id="tamanhoTexto"></span></p>
+    <p class="botoes"><button id="enviar" class="forte" disabled>Enviar para a placa</button> <button id="salvar">Salvar o arquivo</button></p>
+    <progress id="andamento" max="1" value="0" hidden></progress>
+    <p id="resultado" role="status"></p>
+    <p class="erro" id="erroEnvio" role="alert" hidden></p>
+    <p class="nota">O avatar fica na memória da placa: continua lá sem energia e depois das atualizações. Refazer o pareamento o apaga.</p>
+    <p class="botoes"><button id="original" disabled>Voltar ao personagem original do Muse</button> <button id="esquecer">Apagar a captura deste navegador</button></p>
+  </section>
+
+  <footer>Tudo acontece neste computador: nenhuma imagem sai dele a não ser para a sua placa, pelo cabo. Não há inteligência artificial nem custo.</footer>
+</main>
+
+<script src="pacote.js"></script>
+<script src="midia.js"></script>
+<script src="pixel.js"></script>
+<script src="rosto.js"></script>
+<script src="poses.js"></script>
+<script src="previa.js"></script>
+<script src="placa.js"></script>
+<script src="guarda.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

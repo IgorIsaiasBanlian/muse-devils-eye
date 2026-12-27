@@ -52,6 +52,6 @@ for placa in muse-devils-eye muse-t8-c3; do
     python3 "$ferramenta/esp32/tools/muse/devils_eye_arduino/make_sketch.py" "saida/$placa" --app "$assinado"
 done
 rm -f "$privada"
-mv saida/muse-devils-eye/MuseDevilsEye.zip saida/muse-t8-c3/MuseT8C3.zip "$release/"
+mv saida/muse-devils-eye/MuseDevilsEye.zip saida/muse-t8-c3/MuseT8C3.zip saida/muse-t8-c3/MuseSuperMini.zip "$release/"
 chmod 644 "$release"/*
 ls -l "$release"

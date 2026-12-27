@@ -1,17 +1,19 @@
 # Muse no Devil's Eye, com atualização pela internet
 
-Este repositório compila o [Muse](https://github.com/facebookincubator/muse-gadget-sdk) para duas placas, assina com uma chave só sua e publica em **Releases**. Cada placa procura uma versão nova uma vez por dia e se atualiza por aí.
+Este repositório compila o [Muse](https://github.com/facebookincubator/muse-gadget-sdk) para três placas, assina com uma chave só sua e publica em **Releases**. Cada placa procura uma versão nova uma vez por dia e se atualiza por aí. Uma página, na pasta `docs`, leva o avatar que você usa no Muse para as placas ESP32-C3.
 
 | Placa | Gravar pelo cabo | O que ela baixa sozinha |
 | --- | --- | --- |
 | LILYGO T8-C3 com os displays do Devil's Eye | `MuseT8C3.zip` | `muse-t8-c3.bin` |
+| ESP32-C3 Super Mini com os displays do Devil's Eye | `MuseSuperMini.zip` | `muse-t8-c3.bin`: é o mesmo programa |
 | Devil's Eye V6.0 (LL-CARDIS-M V1.1) | `MuseDevilsEye.zip` | `muse-devils-eye.bin` |
 
 | Pasta ou arquivo | O que é |
 | --- | --- |
 | `versao.txt` | a versão. Mudar este arquivo publica uma nova |
 | `NOVIDADES.md` | o texto que aparece no release |
-| `muse/` | o porte das duas placas, em um patch, e o commit do SDK sobre o qual ele se aplica |
+| `docs/` | a página que captura, converte e envia o seu avatar |
+| `muse/` | o porte das placas, em um patch, e o commit do SDK sobre o qual ele se aplica |
 | `ci/` | o que o GitHub Actions executa |
 | `.github/workflows/publicar.yml` | quando e como ele executa |
 
@@ -23,7 +25,7 @@ Em [github.com/new](https://github.com/new), dê o nome `muse-devils-eye` e marq
 
 ### 2. Enviar os arquivos
 
-Na página do repositório vazio, clique em **uploading an existing file** e arraste as pastas `ci` e `muse` e os arquivos `versao.txt`, `NOVIDADES.md`, `README.md` e `LICENSE`. Clique em **Commit changes**.
+Na página do repositório vazio, clique em **uploading an existing file** e arraste as pastas `ci`, `docs` e `muse` e os arquivos `versao.txt`, `NOVIDADES.md`, `README.md` e `LICENSE`. Clique em **Commit changes**.
 
 O site ignora pastas que começam com ponto, por isso o workflow vai à parte:
 
@@ -80,7 +82,7 @@ No repositório: **Settings, Secrets and variables, Actions, New repository secr
 
 ### 5. Publicar a primeira versão
 
-Em **Actions**, escolha **Compilar e publicar** e clique em **Run workflow**. Leva perto de meia hora, porque são duas placas. Quando os dois trabalhos ficarem verdes, o release aparece em **Releases** com os quatro arquivos da tabela do começo e o `chave-publica.txt`, a impressão digital da sua chave, para o próximo release conferir que ela não mudou.
+Em **Actions**, escolha **Compilar e publicar** e clique em **Run workflow**. Leva perto de meia hora, porque são duas compilações. Quando os dois trabalhos ficarem verdes, o release aparece em **Releases** com os arquivos da tabela do começo e o `chave-publica.txt`, a impressão digital da sua chave, para o próximo release conferir que ela não mudou.
 
 ### 6. Gravar a placa pelo cabo, uma vez
 
@@ -90,14 +92,32 @@ Baixe o `.zip` da sua placa **deste release**, extraia, abra na IDE e siga o REA
 
 O display 2 mostra dois QR codes. O primeiro abre o site em que você pega o seu código do Muse. O segundo coloca o celular na rede da própria placa, e uma página em português recebe o código. Depois é só parear no aplicativo Muse. Uma placa que já tem o código pula esta parte.
 
+## A página do avatar
+
+Ela funciona no **Chrome ou no Edge de um computador**, porque só eles deixam uma página usar a porta USB. Dá para usar de dois jeitos:
+
+- **Pelo GitHub.** No repositório, abra **Settings, Pages**. Em **Source** escolha **Deploy from a branch**, em **Branch** escolha `main` e a pasta `/docs`, e clique em **Save**. Em um ou dois minutos a página está em `https://SEU_USUARIO.github.io/muse-devils-eye/`.
+- **Sem publicar nada.** Abra o arquivo `docs\index.html` da sua cópia com dois cliques.
+
+O caminho dentro dela:
+
+1. **Conectar pela USB**, com a placa pareada e mostrando "Pronto", e o Monitor Serial fechado.
+2. **Capturar do meu Muse**. A placa pede ao seu Muse a imagem e os vídeos do avatar em uso e os entrega à página. Leva alguns minutos.
+3. **Conferir** o rosto e as poses. O Muse entrega parado, acordando, trabalhando, criando, esperando e comemorando. Ouvindo, falando, erro e despedida a página anima a partir do seu personagem. Qualquer pose pode ser trocada por uma imagem, um GIF ou um vídeo seu.
+4. **Enviar para a placa**. O avatar aparece na hora.
+
+Trocou de avatar no app? Capture e envie de novo: não precisa de versão nova nem de compilação. **Salvar o arquivo** guarda o avatar pronto, para outra placa ou para voltar a ele depois.
+
+As imagens ficam no seu computador e na sua placa. A página não manda nada para a internet, e nenhum avatar entra no repositório.
+
 ## Publicar uma versão nova
 
 1. Faça a mudança, por exemplo trocando os arquivos de `muse/`, e escreva em `NOVIDADES.md` o que mudou.
-2. Edite `versao.txt` com um número maior, como `1.6.0`, e salve com **Commit changes**.
+2. Edite `versao.txt` com um número maior, como `1.7.0`, e salve com **Commit changes**.
 
 O resto é automático. A placa avisa em até um dia. Para não esperar, peça ao Muse que procure uma atualização, ou mande `>update.check` no Monitor Serial.
 
-Para testar o caminho inteiro sem mudar nada, publique `1.5.1` e veja a placa se atualizar.
+Para testar o caminho inteiro sem mudar nada, publique `1.6.1` e veja a placa se atualizar.
 
 ## Se algo der errado no Actions
 

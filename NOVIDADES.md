@@ -1,4 +1,5 @@
-- Placa nova: **LILYGO T8-C3** (ESP32-C3, 4 MB de flash, sem PSRAM) com os dois displays do Devil's Eye, um botão e o microfone INMP441. Avatar animado no display 1, painel no display 2, configuração pelo celular e atualização pela internet, como na placa original.
-- O sketch do T8-C3 descobre sozinho a ordem dos fios SCL, SDA, DC e RES: `DESCOBRIR_FIOS = true`.
-- Cada release agora traz as duas placas. Cada uma baixa só o arquivo dela.
-- O Devil's Eye original (LL-CARDIS-M) continua igual à 1.4.0.
+- **O seu avatar na placa.** Uma página nova, na pasta `docs`, captura o avatar que você usa no Muse, com os movimentos, converte para o formato das placas ESP32-C3 e envia pelo cabo. As poses que o Muse não entrega (ouvindo, falando, feliz, erro, despedida) são criadas na própria página, sem IA e sem custo, e qualquer uma pode ser trocada por um desenho seu.
+- Placa nova: **ESP32-C3 Super Mini**, com o mesmo Muse do LILYGO T8-C3. O sketch é o `MuseSuperMini.zip`.
+- Força do Wi-Fi ajustável no `.ino` das placas ESP32-C3, para as que perdem a rede na força máxima.
+- **Quem já tem um T8-C3 com a 1.5.0:** a atualização pela internet funciona, mas para guardar um avatar é preciso gravar o sketch novo pelo cabo uma vez. O pareamento continua.
+- O Devil's Eye original (LL-CARDIS-M) continua igual à 1.5.0.
