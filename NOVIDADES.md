@@ -1,5 +1,4 @@
-- Um botão só, no S1 (no verso da placa, KEY2): toque curto abre e desce o menu e confirma o pareamento, segurar fala, escolhe e instala uma atualização.
-- Microfone INMP441 nos pinos que têm ponto de solda: SCK no P24, WS na perna sozinha do Q3, SD no pad do LED1 mais longe do LED2. As respostas aparecem em texto no painel.
-- Corrige os nomes KEY1 e KEY2, que estavam trocados nos textos e na tela.
-- Uma placa instalada com os ajustes de fábrica do sketch passa sozinha para os pinos novos. A fita de LED sai do P24, que agora é do microfone. Quem escolheu os próprios pinos continua com eles.
-- Primeira configuração pelo celular, sem computador, com dois QR codes no display 2.
+- Placa nova: **LILYGO T8-C3** (ESP32-C3, 4 MB de flash, sem PSRAM) com os dois displays do Devil's Eye, um botão e o microfone INMP441. Avatar animado no display 1, painel no display 2, configuração pelo celular e atualização pela internet, como na placa original.
+- O sketch do T8-C3 descobre sozinho a ordem dos fios SCL, SDA, DC e RES: `DESCOBRIR_FIOS = true`.
+- Cada release agora traz as duas placas. Cada uma baixa só o arquivo dela.
+- O Devil's Eye original (LL-CARDIS-M) continua igual à 1.4.0.

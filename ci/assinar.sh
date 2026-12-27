@@ -1,5 +1,5 @@
 #!/bin/bash
-# Assina o que ci/compilar.sh deixou em saida/ e monta os arquivos do release em saida/release/.
+# Assina o que ci/compilar.sh deixou em saida/, uma pasta por placa, e monta os arquivos do release em saida/release/.
 # De saida/ só saem dados: nada que a compilação produziu é executado aqui, onde está a chave.
 # CHAVE: o conteúdo do segredo CHAVE_DE_ASSINATURA. CHAVE_ANTERIOR: o arquivo chave-publica.txt do último release, se há um.
 set -euo pipefail
@@ -27,19 +27,31 @@ if [ -s "${CHAVE_ANTERIOR:-}" ] && [ "$(cat "$CHAVE_ANTERIOR")" != "$publica" ] 
     exit 1
 fi
 
-release=saida/release
+release=$PWD/saida/release
 mkdir -p "$release"
-espsecure sign-data --version 2 --keyfile "$privada" --output "$release/muse-devils-eye.bin" saida/muse-gadget.bin
-espsecure verify-signature --version 2 --keyfile "$privada" "$release/muse-devils-eye.bin"
-rm -f "$privada"
 echo "$publica" > "$release/chave-publica.txt"
 
-# O sketch da IDE do Arduino leva a mesma imagem assinada. O gerador vem do patch deste repositório.
+# As ferramentas que empacotam vêm do patch deste repositório, não do que foi compilado.
 ferramenta=$(mktemp -d)
 git -C "$ferramenta" init -q
-git -C "$ferramenta" apply --whitespace=nowarn --include='esp32/tools/muse/devils_eye_arduino/*' "$PWD/muse/ll-cardis-m.patch"
-cp "$release/muse-devils-eye.bin" saida/muse-gadget.bin
-python3 "$ferramenta/esp32/tools/muse/devils_eye_arduino/make_sketch.py" saida
-mv saida/MuseDevilsEye.zip "$release/"
+git -C "$ferramenta" apply --whitespace=nowarn --include='esp32/tools/muse/devils_eye_arduino/*' \
+    --include='esp32/tools/ota_stage.py' --include='esp32/partitions_lilygo_t8_c3.csv' \
+    --include='esp32/bootloader_components/ota_stage/*' "$PWD/muse/ll-cardis-m.patch"
+
+for placa in muse-devils-eye muse-t8-c3; do
+    assinado=saida/$placa/assinado.bin
+    espsecure sign-data --version 2 --keyfile "$privada" --output "$assinado" "saida/$placa/muse-gadget.bin"
+    espsecure verify-signature --version 2 --keyfile "$privada" "$assinado"
+    # O que a placa baixa. O T8-C3 recebe comprimido: a flash dele tem lugar para um programa só.
+    if [ "$placa" = muse-t8-c3 ]; then
+        python3 "$ferramenta/esp32/tools/ota_stage.py" "$assinado" "$release/$placa.bin"
+    else
+        cp "$assinado" "$release/$placa.bin"
+    fi
+    # O sketch da IDE do Arduino leva a mesma imagem assinada.
+    python3 "$ferramenta/esp32/tools/muse/devils_eye_arduino/make_sketch.py" "saida/$placa" --app "$assinado"
+done
+rm -f "$privada"
+mv saida/muse-devils-eye/MuseDevilsEye.zip saida/muse-t8-c3/MuseT8C3.zip "$release/"
 chmod 644 "$release"/*
 ls -l "$release"

@@ -1,12 +1,17 @@
 # Muse no Devil's Eye, com atualização pela internet
 
-Este repositório compila o [Muse](https://github.com/facebookincubator/muse-gadget-sdk) para a placa LL-CARDIS-M V1.1 ("Devil's Eye V6.0"), assina com uma chave só sua e publica em **Releases**. A placa procura uma versão nova uma vez por dia e se atualiza por aí.
+Este repositório compila o [Muse](https://github.com/facebookincubator/muse-gadget-sdk) para duas placas, assina com uma chave só sua e publica em **Releases**. Cada placa procura uma versão nova uma vez por dia e se atualiza por aí.
+
+| Placa | Gravar pelo cabo | O que ela baixa sozinha |
+| --- | --- | --- |
+| LILYGO T8-C3 com os displays do Devil's Eye | `MuseT8C3.zip` | `muse-t8-c3.bin` |
+| Devil's Eye V6.0 (LL-CARDIS-M V1.1) | `MuseDevilsEye.zip` | `muse-devils-eye.bin` |
 
 | Pasta ou arquivo | O que é |
 | --- | --- |
 | `versao.txt` | a versão. Mudar este arquivo publica uma nova |
 | `NOVIDADES.md` | o texto que aparece no release |
-| `muse/` | o porte da placa e o commit do SDK sobre o qual ele se aplica |
+| `muse/` | o porte das duas placas, em um patch, e o commit do SDK sobre o qual ele se aplica |
 | `ci/` | o que o GitHub Actions executa |
 | `.github/workflows/publicar.yml` | quando e como ele executa |
 
@@ -75,17 +80,11 @@ No repositório: **Settings, Secrets and variables, Actions, New repository secr
 
 ### 5. Publicar a primeira versão
 
-Em **Actions**, escolha **Compilar e publicar** e clique em **Run workflow**. Quando os dois trabalhos ficarem verdes, o release aparece em **Releases** com três arquivos:
-
-| Arquivo | Para quê |
-| --- | --- |
-| `MuseDevilsEye.zip` | gravar pelo cabo, na IDE do Arduino |
-| `muse-devils-eye.bin` | a placa baixa sozinha |
-| `chave-publica.txt` | a impressão digital da sua chave, para o próximo release conferir que ela não mudou |
+Em **Actions**, escolha **Compilar e publicar** e clique em **Run workflow**. Leva perto de meia hora, porque são duas placas. Quando os dois trabalhos ficarem verdes, o release aparece em **Releases** com os quatro arquivos da tabela do começo e o `chave-publica.txt`, a impressão digital da sua chave, para o próximo release conferir que ela não mudou.
 
 ### 6. Gravar a placa pelo cabo, uma vez
 
-Baixe o `MuseDevilsEye.zip` **deste release**, extraia, abra na IDE e siga o README que vem dentro. Este é assinado com a sua chave e conhece o seu repositório. Um sketch de outra origem não recebe as suas atualizações.
+Baixe o `.zip` da sua placa **deste release**, extraia, abra na IDE e siga o README que vem dentro. Este é assinado com a sua chave e conhece o seu repositório. Um sketch de outra origem não recebe as suas atualizações.
 
 ### 7. Configurar pelo celular
 
@@ -94,11 +93,11 @@ O display 2 mostra dois QR codes. O primeiro abre o site em que você pega o seu
 ## Publicar uma versão nova
 
 1. Faça a mudança, por exemplo trocando os arquivos de `muse/`, e escreva em `NOVIDADES.md` o que mudou.
-2. Edite `versao.txt` com um número maior, como `1.5.0`, e salve com **Commit changes**.
+2. Edite `versao.txt` com um número maior, como `1.6.0`, e salve com **Commit changes**.
 
 O resto é automático. A placa avisa em até um dia. Para não esperar, peça ao Muse que procure uma atualização, ou mande `>update.check` no Monitor Serial.
 
-Para testar o caminho inteiro sem mudar nada, publique `1.4.1` e veja a placa se atualizar.
+Para testar o caminho inteiro sem mudar nada, publique `1.5.1` e veja a placa se atualizar.
 
 ## Se algo der errado no Actions
 
@@ -116,7 +115,7 @@ O motivo aparece em vermelho no resumo da execução.
 
 - A compilação, que executa código baixado da internet, roda sem a chave e sem permissão de escrita. A assinatura fica em um trabalho separado, que recebe só os dados e não executa nada que veio da compilação.
 - O ESP-IDF, as ações do GitHub e o `espsecure` estão fixos por hash. As bibliotecas vêm do registro da Espressif, nas versões que o SDK pede.
-- A placa só instala o que for maior em versão, desta placa e assinado com a mesma chave que ela já tem.
+- A placa só instala o que for maior em versão, desta placa e assinado com a mesma chave que ela já tem. O T8-C3 confere tudo antes de apagar a versão atual, mas não guarda uma cópia dela: se uma versão nova ligar e não funcionar, grave a anterior pelo cabo.
 - O firmware publicado não contém token, senha de Wi-Fi nem pareamento: isso fica só na placa.
 - Ative a verificação em duas etapas na sua conta do GitHub. Quem entra nela publica versões em seu nome.
 
