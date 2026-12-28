@@ -6,18 +6,12 @@
   const NOMES = { idle: 'Pronto', listening: 'Ouvindo', thinking: 'Pensando', working: 'Trabalhando', speaking: 'Respondendo', happy: 'Feliz', boot: 'Ligando', error: 'Erro', off: 'Até logo' };
   const CORES = { idle: '#a77dff', listening: '#5cb8ff', thinking: '#e07bff', working: '#ffb54d', speaking: '#6ff0bf', happy: '#a77dff', boot: '#a9c0ff', error: '#ff5c5c', off: '#7c72d0' };
 
-  /* Um quadro na tela, com o fundo vazio. No tamanho da placa, com a grade fina que ela também desenha. */
-  function desenhar(ctx, pacote, celulas, px, x0 = 0, y0 = 0) {
-    const img = ctx.createImageData(px, px), d = img.data, cor = pacote.paleta;
-    for (let y = 0; y < px; y++) {
-      const cy = y * LADO / px | 0, fimY = px >= 3 * LADO && ((y + 1) * LADO / px | 0) !== cy;
-      for (let x = 0; x < px; x++) {
-        const cx = x * LADO / px | 0, n = celulas[cy * LADO + cx], i = (y * px + x) * 4;
-        const e = n && (fimY || (px >= 3 * LADO && ((x + 1) * LADO / px | 0) !== cx)) ? 0.75 : 1;
-        d[i] = cor[n][0] * e; d[i + 1] = cor[n][1] * e; d[i + 2] = cor[n][2] * e; d[i + 3] = n ? 255 : 0;
-      }
-    }
-    ctx.putImageData(img, x0, y0);
+  /* A tela de um passo, com dois pontos por quadradinho, como na placa. O que é preto fica vazio. */
+  function desenhar(ctx, pacote, { clipe, passo, olhar }) {
+    const cel = pacote.tela(passo, olhar, clipe.olhares), cores = pacote.paletas[clipe.paleta], img = ctx.createImageData(LADO * 2, LADO * 2), d = new Uint32Array(img.data.buffer);
+    const tinta = cores.map(([r, g, b], i) => (i ? (0xFF000000 | b << 16 | g << 8 | r) >>> 0 : 0));
+    for (let y = 0, i = 0; y < LADO * 2; y++) for (let x = 0; x < LADO * 2; x++, i++) d[i] = tinta[cel[(y >> 1) * LADO + (x >> 1)]];
+    ctx.putImageData(img, 0, 0);
   }
 
   /* A janela redonda de uma miniatura, em degraus: 80 quadradinhos de lado, com o aro na cor do estado. */
@@ -25,7 +19,7 @@
     const c = Muse.tela(lado), x = c.getContext('2d'), k = lado / 80;
     for (let j = 0; j < 80; j++) for (let i = 0; i < 80; i++) {
       const r = Math.hypot(i - 39.5, j - 39.5);
-      if (r > 40 || r < 37) continue;
+      if (r > 40 || r < 38) continue;
       x.fillStyle = cor;
       x.fillRect(i * k, j * k, k, k);
     }
@@ -58,7 +52,7 @@
       if (this.tocador) this.tocador.estado = null;
     }
 
-    /* Uma miniatura que toca só um estado, dentro de uma janela redonda. */
+    /* Uma miniatura que toca só um estado, dentro de uma janela redonda, num canvas de 240 pontos. */
     miniatura(canvas, estado) {
       const ctx = canvas.getContext('2d'), lado = canvas.width;
       const borda = aro(lado, CORES[estado]);
@@ -71,20 +65,19 @@
       this.t = t;
       this.painel(t);
       if (!this.pacote) return;
-      const n = this.tocador.quadro(this.estado, t, this.estado === 'listening' ? this.voz(t) : 0, fala(t));
-      if (n !== this.ultimo) {
-        if (this.ultimo < 0) this.a.clearRect(0, 0, 240, 240);
-        this.ultimo = n;
-        desenhar(this.a, this.pacote, this.pacote.quadro(n), 192, 24, 24);
+      const n = this.tocador.agora(this.estado, t, this.estado === 'listening' ? this.voz(t) : 0, fala(t)), chave = n.passo * 16 + n.olhar;
+      if (chave !== this.ultimo) {
+        this.ultimo = chave;
+        desenhar(this.a, this.pacote, n);
       }
       for (const m of this.minis) {
         if (this.parado.matches && m.ultimo >= 0) continue;   // quem pede menos movimento vê as poses paradas
         /* As poses que tocam uma vez só recomeçam, para dar para ver. */
-        if (!m.de || t - m.de > 4200) { m.de = t; m.tocador.estado = null; }
-        const q = m.tocador.quadro(m.estado, t, this.voz(t), fala(t));
-        if (q === m.ultimo) continue;
-        m.ultimo = q;
-        desenhar(m.ctx, this.pacote, this.pacote.quadro(q), m.lado * 0.8, m.lado * 0.1, m.lado * 0.1);
+        if (!m.de || t - m.de > 6000) { m.de = t; m.tocador.estado = null; }
+        const q = m.tocador.agora(m.estado, t, this.voz(t), fala(t)), k = q.passo * 16 + q.olhar;
+        if (k === m.ultimo) continue;
+        m.ultimo = k;
+        desenhar(m.ctx, this.pacote, q);
         m.ctx.drawImage(m.borda, 0, 0);
       }
     }

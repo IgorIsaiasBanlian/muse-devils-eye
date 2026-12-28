@@ -99,13 +99,15 @@ Ela funciona no **Chrome ou no Edge de um computador**, porque só eles deixam u
 - **Pelo GitHub.** No repositório, abra **Settings, Pages**. Em **Source** escolha **Deploy from a branch**, em **Branch** escolha `main` e a pasta `/docs`, e clique em **Save**. Em um ou dois minutos a página está em `https://SEU_USUARIO.github.io/muse-devils-eye/`.
 - **Sem publicar nada.** Abra o arquivo `docs\index.html` da sua cópia com dois cliques.
 
+Ela pede o Muse **1.7.0 ou mais novo** na placa. Com um mais antigo dá para capturar, mas não para enviar, e a própria página oferece o botão que procura a atualização.
+
 A página abre com um personagem de exemplo, um diabinho, só para você ver tudo funcionando. O seu avatar entra no lugar dele no passo 2.
 
 O caminho dentro dela:
 
 1. **Conectar pela USB**, com a placa pareada e mostrando "Pronto", e o Monitor Serial fechado.
-2. **Capturar do meu Muse**. A placa pede ao seu Muse a imagem e os vídeos do avatar em uso e os entrega à página. Leva alguns minutos.
-3. **Conferir** o rosto e as poses. O Muse entrega parado, acordando, trabalhando, criando, esperando e comemorando. Ouvindo, falando, erro e despedida a página anima a partir do seu personagem. Qualquer pose pode ser trocada por uma imagem, um GIF ou um vídeo seu.
+2. **Capturar do meu Muse**. A placa pede ao seu Muse a imagem e os vídeos do avatar em uso e os entrega à página. Leva alguns minutos. Um pedaço que chega estragado é pedido de novo, e um arquivo que falha volta para o fim da fila, sem você fazer nada.
+3. **Conferir** o rosto e as poses. O Muse entrega parado, acordando, trabalhando, criando, esperando e comemorando. Ouvindo, falando, erro e despedida a página monta sobre o vídeo dele parado. Os olhos fechados e a boca aberta ela procura nos próprios vídeos e só desenha quando nenhum deles mostra. Se ela errar o lugar, escolha a parte e clique no ponto certo do rosto. Qualquer pose pode ser trocada por uma imagem, um GIF ou um vídeo seu.
 4. **Enviar para a placa**. O avatar aparece na hora.
 
 Trocou de avatar no app? Capture e envie de novo: não precisa de versão nova nem de compilação. **Salvar o arquivo** guarda o avatar pronto, para outra placa ou para voltar a ele depois.
@@ -117,11 +119,11 @@ As letras da página, Jersey 10 e Figtree, são livres (SIL Open Font License) e
 ## Publicar uma versão nova
 
 1. Faça a mudança, por exemplo trocando os arquivos de `muse/`, e escreva em `NOVIDADES.md` o que mudou.
-2. Edite `versao.txt` com um número maior, como `1.7.0`, e salve com **Commit changes**.
+2. Edite `versao.txt` com um número maior, como `1.8.0`, e salve com **Commit changes**.
 
 O resto é automático. A placa avisa em até um dia. Para não esperar, peça ao Muse que procure uma atualização, ou mande `>update.check` no Monitor Serial.
 
-Para testar o caminho inteiro sem mudar nada, publique `1.6.2` e veja a placa se atualizar.
+Para testar o caminho inteiro sem mudar nada, publique `1.7.1` e veja a placa se atualizar.
 
 ## Se algo der errado no Actions
 

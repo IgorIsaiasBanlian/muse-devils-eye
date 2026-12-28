@@ -1,10 +1,11 @@
-/* Imagens e vídeos em quadros de 256 x 256 pontos, com o fundo recortado. */
+/* Imagens e vídeos em quadros de 480 x 480 pontos, o tamanho dos vídeos do Muse, e o recorte do fundo. */
 'use strict';
 
 (function (Muse) {
-  const P = 256;
-  const PASSO = 80;                   // a placa desenha um quadro a cada 80 ms
-  const QUADROS_MAX = 75;
+  const P = 480;
+  const PASSO = 125;                  // um quadro em cada três dos vídeos do Muse, que têm 24 por segundo
+  const NA_PLACA = 120;               // e quanto ele dura lá, onde o relógio anda de 60 em 60 ms
+  const QUADROS_MAX = 60;
 
   function tela(l, a = l) {
     const c = document.createElement('canvas');
@@ -57,7 +58,7 @@
         quadros.push(quadrado(v, v.videoWidth, v.videoHeight));
         if (avisar) avisar((i + 1) / total);
       }
-      return { quadros, ms: PASSO };
+      return { quadros, ms: NA_PLACA };
     } finally {
       v.removeAttribute('src');
       v.load();
@@ -81,17 +82,17 @@
           image.close();
         }
         d.close();
-        const quadros = [];           // um a cada 80 ms, seja qual for o ritmo do original
+        const quadros = [];           // um a cada passo, seja qual for o ritmo do original
         for (let t = 0, i = 0; t < fim; t += PASSO) {
           while (lidos[i].fim <= t) i++;
           quadros.push(new ImageData(new Uint8ClampedArray(lidos[i].img.data), P, P));
         }
-        return { quadros, ms: PASSO };
+        return { quadros, ms: NA_PLACA };
       }
       d.close();
     }
     const b = await createImageBitmap(arquivo);
-    return { quadros: [quadrado(b, b.width, b.height)], ms: PASSO };
+    return { quadros: [quadrado(b, b.width, b.height)], ms: NA_PLACA };
   }
 
   function tipoDe(bytes) {
@@ -126,40 +127,52 @@
     return iguais > pontos.length * 0.6 ? cor : undefined;
   }
 
-  /* Tira o fundo a partir das bordas: o que tem a cor dele mas está dentro do personagem fica. */
-  function recortar(original, cor, corte) {
-    const img = new ImageData(new Uint8ClampedArray(original.data), P, P), d = img.data;
-    if (!cor) return img;
-    const distancia = p => {
-      const r = d[p] - cor[0], g = d[p + 1] - cor[1], b = d[p + 2] - cor[2];
+  /* Tira o fundo a partir das bordas: o que tem a cor dele mas está dentro do personagem fica. Volta {img, dentro,
+   * escuro}: dentro[ponto] diz se ele é do personagem. Um fundo escuro é igual à tela apagada, então basta tirar o
+   * ruído dele: nada da beirada do desenho se perde. */
+  function recortar(img, cor, corte) {
+    const d = img.data, dentro = new Uint8Array(P * P).fill(1), escuro = Boolean(cor) && Math.max(...cor) < 40;
+    if (!cor) {
+      for (let i = 0; i < P * P; i++) dentro[i] = d[i * 4 + 3] > 127 ? 1 : 0;
+      return { img, dentro, escuro: false };
+    }
+    const limite = escuro ? corte * 0.4 : corte;
+    const distancia = i => {
+      const r = d[i * 4] - cor[0], g = d[i * 4 + 1] - cor[1], b = d[i * 4 + 2] - cor[2];
       return 0.3 * r * r + 0.59 * g * g + 0.11 * b * b;
     };
-    const visto = new Uint8Array(P * P), pilha = new Int32Array(P * P);
+    const pilha = new Int32Array(P * P);
     let n = 0;
-    const por = i => { if (!visto[i] && (d[i * 4 + 3] < 128 || distancia(i * 4) < corte * corte)) { visto[i] = 1; pilha[n++] = i; } };
+    const por = i => { if (dentro[i] && (d[i * 4 + 3] < 128 || distancia(i) < limite * limite)) { dentro[i] = 0; pilha[n++] = i; } };
     for (let i = 0; i < P; i++) { por(i); por((P - 1) * P + i); por(i * P); por(i * P + P - 1); }
-    const vizinhos = i => [i % P ? i - 1 : i, i % P < P - 1 ? i + 1 : i, i >= P ? i - P : i, i < P * (P - 1) ? i + P : i];
     while (n) {
-      const i = pilha[--n];
-      d[i * 4 + 3] = 0;
-      vizinhos(i).forEach(por);
+      const i = pilha[--n], x = i % P;
+      if (x) por(i - 1);
+      if (x < P - 1) por(i + 1);
+      if (i >= P) por(i - P);
+      if (i < P * (P - 1)) por(i + P);
     }
-    /* A beirada ainda é meio fundo, e viraria um contorno claro: sai um ponto dela, e o seguinte se puxar para o fundo. */
-    for (const folga of [Infinity, corte * 3]) {
+    if (escuro) return { img, dentro, escuro };
+    /* A beirada ainda é meio fundo, e viraria um contorno claro: saem dois pontos dela, e os seguintes se puxarem para o fundo. */
+    for (const folga of [Infinity, Infinity, corte * 3]) {
       const beira = [];
-      for (let i = 0; i < P * P; i++) if (!visto[i] && vizinhos(i).some(v => visto[v]) && distancia(i * 4) < folga * folga) beira.push(i);
-      for (const i of beira) { visto[i] = 1; d[i * 4 + 3] = 0; }
+      for (let i = 0; i < P * P; i++) {
+        const x = i % P;
+        if (dentro[i] && ((x && !dentro[i - 1]) || (x < P - 1 && !dentro[i + 1]) || (i >= P && !dentro[i - P]) || (i < P * (P - 1) && !dentro[i + P])) &&
+            distancia(i) < folga * folga) beira.push(i);
+      }
+      for (const i of beira) dentro[i] = 0;
     }
-    return img;
+    return { img, dentro, escuro };
   }
 
-  /* O retângulo do que não é fundo, sem contar pontos soltos. null: não sobrou nada. */
-  function limites(img, lado = P) {
-    const d = img.data, col = new Int32Array(lado), lin = new Int32Array(lado);
-    for (let y = 0, i = 3; y < lado; y++) for (let x = 0; x < lado; x++, i += 4) if (d[i] > 127) { col[x]++; lin[y]++; }
-    const min = Math.max(1, lado >> 6), a = v => v.findIndex(n => n >= min), z = v => v.findLastIndex(n => n >= min);
+  /* O retângulo do personagem, sem contar pontos soltos. null: não sobrou nada. */
+  function limites({ dentro }) {
+    const col = new Int32Array(P), lin = new Int32Array(P), min = P >> 6;
+    for (let y = 0, i = 0; y < P; y++) for (let x = 0; x < P; x++, i++) if (dentro[i]) { col[x]++; lin[y]++; }
+    const a = v => v.findIndex(n => n >= min), z = v => v.findLastIndex(n => n >= min);
     return a(col) < 0 || a(lin) < 0 ? null : { x0: a(col), y0: a(lin), x1: z(col) + 1, y1: z(lin) + 1 };
   }
 
-  Object.assign(Muse, { P, PASSO, tela, abrir, corDoFundo, recortar, limites });
+  Object.assign(Muse, { P, tela, abrir, corDoFundo, recortar, limites });
 })(window.Muse);

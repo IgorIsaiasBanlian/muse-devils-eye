@@ -42,27 +42,10 @@ index a8ff1212..7945aaf5 100644
  | VN ESP32-S3 1.83-inch NV3023 | UI, BOOT push-to-talk, Vol+/Vol- menu, images | `tools/muse/board.sh build vn183` |
  | FoloToy AI Passport (experimental) | UI, push-to-talk with text replies, three-button menu | `tools/muse/board.sh build ai-passport` |
 diff --git a/esp32/avatar/muse_pixel.c b/esp32/avatar/muse_pixel.c
-index c74da38d..fd6e33ed 100644
+index c74da38d..1a5f06b5 100644
 --- a/esp32/avatar/muse_pixel.c
 +++ b/esp32/avatar/muse_pixel.c
-@@ -99,8 +99,14 @@ static rgb_t s_scheme[5];      /* live, blended: f0..f3, acc */
- static bool s_scheme_init;
- static uint32_t s_background;
- void muse_pixel_set_background(uint32_t rgb) {s_background=rgb&0xffffff;}
--static uint16_t s_pal[C_COUNT];
--static uint16_t s_pal_dim[C_COUNT];
-+#if CONFIG_MUSE_AVATAR_FLASH   /* a character in flash has colours of its own */
-+#define PAL_COUNT MUSE_FLASH_AVATAR_COLORS
-+_Static_assert(PAL_COUNT >= C_COUNT, "the built-in character's colours fit too");
-+#else
-+#define PAL_COUNT C_COUNT
-+#endif
-+static uint16_t s_pal[PAL_COUNT];
-+static uint16_t s_pal_dim[PAL_COUNT];
- 
- /* The AI Passport (ESP32-C3, no PSRAM) shows Muse still (muse_ui.c): one frame
-  * is drawn, and the buffers only drawing needs (the mask and the tables, 7 KB)
-@@ -113,8 +119,17 @@ static uint16_t s_pal_dim[C_COUNT];
+@@ -113,8 +113,17 @@ static uint16_t s_pal_dim[C_COUNT];
  #define STILL_ONCE 0
  #endif
  
@@ -81,7 +64,7 @@ index c74da38d..fd6e33ed 100644
  static uint8_t *s_mask;
  #else
  static uint8_t s_mask[W * H];
-@@ -142,12 +157,18 @@ static const uint8_t BAYER4[4][4] = {
+@@ -142,12 +151,18 @@ static const uint8_t BAYER4[4][4] = {
  #if STILL_ONCE
  static int16_t *s_pow_dome, *s_pow_base, *s_sqrt;   /* in one block, while drawing */
  #define LUT_COUNT (2 * (POW_LUT_N + 1) + SQRT_LUT_N + 1)
@@ -100,7 +83,7 @@ index c74da38d..fd6e33ed 100644
  static void init_luts(void)
  {
      for (int i = 0; i <= POW_LUT_N; i++) {
-@@ -159,6 +180,7 @@ static void init_luts(void)
+@@ -159,6 +174,7 @@ static void init_luts(void)
          s_sqrt[i] = (int16_t)(sqrtf((float)i / SQRT_LUT_N) * ONE);
      }
  }
@@ -108,20 +91,7 @@ index c74da38d..fd6e33ed 100644
  
  /* a in [0, POW_LUT_MAX_Q] */
  static inline int32_t pow_q(const int16_t *lut, int32_t a)
-@@ -1080,6 +1102,12 @@ void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int
- void muse_pixel_render(const muse_pose_t *p)
- {
-     static muse_speaking_t speech;
-+#if CONFIG_MUSE_AVATAR_FLASH
-+    if (muse_flash_avatar_render(p, s_fb, s_pal, s_pal_dim, to565(hex_rgb(s_background)))) {
-+        s_scheme_init = false;   /* the built-in colours are set anew when it leaves */
-+        return;
-+    }
-+#endif
- #if STILL_ONCE
-     static bool s_still;
-     if (s_still) {
-@@ -1106,6 +1134,11 @@ void muse_pixel_render(const muse_pose_t *p)
+@@ -1106,6 +1122,11 @@ void muse_pixel_render(const muse_pose_t *p)
      s_pow_base = luts + POW_LUT_N + 1;
      s_sqrt = s_pow_base + POW_LUT_N + 1;
      init_luts();
@@ -133,7 +103,7 @@ index c74da38d..fd6e33ed 100644
  #else
      static bool s_luts;
      if (!s_luts) {
-@@ -1382,5 +1415,8 @@ void muse_pixel_render(const muse_pose_t *p)
+@@ -1382,5 +1403,8 @@ void muse_pixel_render(const muse_pose_t *p)
      s_pow_dome = s_pow_base = s_sqrt = NULL;
      s_mask = NULL;
      s_still = true;
@@ -941,10 +911,10 @@ index 9679161b..5c77163b 100644
          depends on MUSE_BOARD_M5STACK_STACKCHAN && !MUSE_WASM_APPS
 diff --git a/esp32/components/muse/boards/board_ll_cardis_m.c b/esp32/components/muse/boards/board_ll_cardis_m.c
 new file mode 100644
-index 00000000..e968be7b
+index 00000000..65096b2f
 --- /dev/null
 +++ b/esp32/components/muse/boards/board_ll_cardis_m.c
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,691 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -1036,8 +1006,13 @@ index 00000000..e968be7b
 +#define LCD_RES 240
 +
 +/* The bundled avatar's grid is 64 cells square and round panels cut its corners: at 3 px a cell every frame of every
-+ * state is whole inside the circle, and at 4 (240 px and more) hearts, hands and thought bubbles aren't. */
++ * state is whole inside the circle, and at 4 (240 px and more) hearts, hands and thought bubbles aren't. An owner's
++ * own character is made for the whole panel (muse_flash_avatar.h), and the bundled one still takes 192 of it. */
++#if CONFIG_MUSE_AVATAR_FLASH
++#define AVATAR_PX LCD_RES
++#else
 +#define AVATAR_PX 192
++#endif
 +
 +#define RESET_HOLD_MS 5000
 +#define RESET_WARN_MS 1500
@@ -2831,7 +2806,7 @@ index 00000000..d321fcc1
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_hw.h b/esp32/components/muse/boards/ll_cardis_m/cardis_hw.h
 new file mode 100644
-index 00000000..052eb153
+index 00000000..695817d8
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_hw.h
 @@ -0,0 +1,103 @@
@@ -2904,7 +2879,7 @@ index 00000000..052eb153
 +#define CARDIS_DRAW_LINES 8
 +#define CARDIS_DRAW_DOUBLE false
 +#define CARDIS_LVGL_STACK 6144           /* drawing runs on LVGL's own thread (CONFIG_LV_DRAW_THREAD_STACK_SIZE) */
-+#define CARDIS_FRAME_MS 80
++#define CARDIS_FRAME_MS 60
 +#define CARDIS_TEXT_MAX 512
 +#define CARDIS_ASSET "muse-t8-c3.bin"    /* a release's file, as the repository's workflow names it */
 +#define CARDIS_UPDATE_AT_START true      /* main/cardis_update.c */
@@ -5446,10 +5421,10 @@ index 4d02d04d..fe975ec8 100644
       * picture back to upright, with touch, its rim hints and its keys' names.
 diff --git a/esp32/components/muse/muse_flash_avatar.c b/esp32/components/muse/muse_flash_avatar.c
 new file mode 100644
-index 00000000..c1a7190a
+index 00000000..5a729965
 --- /dev/null
 +++ b/esp32/components/muse/muse_flash_avatar.c
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,701 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -5465,133 +5440,299 @@ index 00000000..c1a7190a
 + * See the License for the specific language governing permissions and
 + * limitations under the License.
 + */
-+/* A personal character read from flash (muse_flash_avatar.h): its decoder, which frame shows when, and its partition. */
++/* A personal character read from flash (muse_flash_avatar.h): its decoder, what shows when, and its partition. */
 +#include "muse_flash_avatar.h"
 +
 +#include <string.h>
 +
 +#include "muse_speaking.h"
 +
-+#define CELLS (MUSE_PX_W * MUSE_PX_H)
++#define CELLS (FA_SIDE * FA_SIDE)
 +
 +/* ---- The pack ---- */
 +
 +typedef struct {
-+    const uint8_t *bytes;
++    const uint8_t *bytes, *end;
 +    const fa_header_t *head;
++    const uint16_t *palettes;
 +    const fa_clip_t *clips;
-+    const fa_frame_t *frames;
-+    size_t size;
++    const fa_step_t *steps;
++    const fa_patch_t *patches;
++    const uint32_t *pictures;
++    const uint8_t *odds;
 +} pack_t;
++
++static size_t data_at(const fa_header_t *h)
++{
++    return sizeof(*h) + h->palettes * FA_COLORS * sizeof(uint16_t) + h->clips * sizeof(fa_clip_t) +
++           h->steps * sizeof(fa_step_t) + h->patches * sizeof(fa_patch_t) + h->pictures * sizeof(uint32_t) + FA_ODDS;
++}
 +
 +static pack_t pack_at(const uint8_t *bytes, size_t size)
 +{
-+    pack_t p = { .bytes = bytes, .head = (const fa_header_t *)bytes, .size = size };
-+    p.clips = (const fa_clip_t *)(bytes + sizeof(fa_header_t));
-+    p.frames = (const fa_frame_t *)(p.clips + p.head->clips);
++    pack_t p = { .bytes = bytes, .end = bytes + size, .head = (const fa_header_t *)bytes };
++    p.palettes = (const uint16_t *)(bytes + sizeof(fa_header_t));
++    p.clips = (const fa_clip_t *)(p.palettes + p.head->palettes * FA_COLORS);
++    p.steps = (const fa_step_t *)(p.clips + p.head->clips);
++    p.patches = (const fa_patch_t *)(p.steps + p.head->steps);
++    p.pictures = (const uint32_t *)(p.patches + p.head->patches);
++    p.odds = (const uint8_t *)(p.pictures + p.head->pictures);
 +    return p;
 +}
 +
-+/* Decodes frame n over fb, which already holds the frame it builds on. False: its data isn't whole. */
-+static bool decode(const pack_t *p, unsigned n, uint8_t *fb)
++/* ---- The code ---- */
++
++typedef struct {
++    const uint8_t *in, *end;    /* zeros follow the end */
++    uint32_t low, high, at;
++} code_t;
++
++static code_t code_from(const pack_t *p, uint32_t offset)
 +{
-+    const uint8_t *in = p->bytes + p->frames[n].offset;
-+    const uint8_t *end = p->bytes + (n + 1u < p->head->frames ? p->frames[n + 1].offset : p->size);
-+    const unsigned bits = p->head->colors <= 16 ? 4 : 5, colors = p->head->colors;
-+    if (!p->frames[n].back) {
-+        memset(fb, 0, CELLS);
++    code_t c = { .in = p->bytes + offset, .end = p->end, .high = UINT32_MAX };
++    for (int i = 0; i < 4; i++) {
++        c.at = c.at << 8 | (c.in < c.end ? *c.in++ : 0);
 +    }
-+    unsigned at = 0;
-+    while (at < CELLS) {
-+        if (in >= end) {
-+            return false;
-+        }
-+        unsigned op = *in >> 6, count = (*in & 63) + 1;
-+        in++;
-+        if (count > CELLS - at) {
-+            return false;
-+        }
-+        switch (op) {
-+        case 0:
-+            break;
-+        case 1:
-+            if (in >= end || *in >= colors) {
-+                return false;
-+            }
-+            memset(fb + at, *in++, count);
-+            break;
-+        case 2:
-+            if (at < MUSE_PX_W) {
-+                return false;
-+            }
-+            for (unsigned i = 0; i < count; i++) {   /* up to 64 cells: they never overlap the row above */
-+                fb[at + i] = fb[at + i - MUSE_PX_W];
-+            }
-+            break;
-+        default: {
-+            if ((size_t)(end - in) < (count * bits + 7) / 8) {
-+                return false;
-+            }
-+            uint32_t window = 0;
-+            unsigned have = 0;
-+            for (unsigned i = 0; i < count; i++) {
-+                if (have < bits) {
-+                    window |= (uint32_t)*in++ << have;
-+                    have += 8;
-+                }
-+                uint8_t c = window & ((1u << bits) - 1);
-+                window >>= bits;
-+                have -= bits;
-+                if (c >= colors) {
-+                    return false;
-+                }
-+                fb[at + i] = c;
-+            }
-+            break;
-+        }
-+        }
-+        at += count;
-+    }
-+    return in == end;
++    return c;
 +}
 +
-+/* Shows frame n on fb, which holds frame `shown` (-1: none). */
-+static bool show(const pack_t *p, int n, int shown, uint8_t *fb)
++static inline __attribute__((always_inline)) bool yes(code_t *c, uint8_t odds)
 +{
-+    uint16_t chain[FA_CHAIN_MAX];
-+    unsigned left = 0;
-+    for (int f = n; f != shown; f -= p->frames[f].back) {
-+        if (left == FA_CHAIN_MAX) {
-+            return false;
-+        }
-+        chain[left++] = (uint16_t)f;
-+        if (!p->frames[f].back) {
-+            break;
-+        }
++    uint32_t mid = c->low + ((c->high - c->low) >> 8) * odds;
++    bool is = c->at <= mid;
++    if (is) {
++        c->high = mid;
++    } else {
++        c->low = mid + 1;
 +    }
-+    while (left) {
-+        if (!decode(p, chain[--left], fb)) {
-+            return false;
-+        }
++    while (!((c->low ^ c->high) >> 24)) {
++        c->low <<= 8;
++        c->high = c->high << 8 | 0xff;
++        c->at = c->at << 8 | (c->in < c->end ? *c->in++ : 0);
 +    }
-+    return true;
++    return is;
 +}
 +
-+const char *fa_check(const uint8_t *bytes, size_t size, uint8_t *scratch)
++static uint8_t color(code_t *c, const uint8_t *odds, uint8_t north)
 +{
-+    if (size < sizeof(fa_header_t) + sizeof(fa_clip_t) + sizeof(fa_frame_t)) {
++    unsigned bits = 1;
++    while (bits < FA_COLORS) {
++        bits = bits * 2 + yes(c, odds[FA_COLOR + north * FA_COLORS + bits]);
++    }
++    return (uint8_t)(bits - FA_COLORS);
++}
++
++/* The next row, w cells, of a picture that stands alone or a patch (kind), under the row `above`, whose cell w is 0. */
++static void next_row(code_t *c, const uint8_t *odds, unsigned kind, const uint8_t *above, uint8_t *row, unsigned w)
++{
++    uint8_t west = 0, west2 = 0, nw = 0;
++    for (unsigned x = 0; x < w; x++) {
++        const uint8_t n = above[x], ne = above[x + 1];
++        const uint8_t *o = odds + kind + ((west == nw) | (n == nw) << 1 | (n == ne) << 2 | (west == n) << 3 |
++                                          (west2 == west) << 4 | (west == 0) << 5);
++        uint8_t v;
++        if (yes(c, o[0])) {
++            v = west;
++        } else if (n != west && yes(c, o[64])) {
++            v = n;
++        } else if (ne != west && ne != n && yes(c, o[128])) {
++            v = ne;
++        } else {
++            v = color(c, odds, n);
++        }
++        row[x] = v;
++        west2 = west;
++        west = v;
++        nw = n;
++    }
++}
++
++/* ---- The grid ---- */
++
++/* What changed, by band of rows: the first and last column, last < first where nothing did. */
++#define BANDS 6
++#define BAND_ROWS (FA_SIDE / BANDS)
++
++typedef struct {
++    uint8_t cells[CELLS];
++    uint8_t under[FA_UNDER];    /* what the patches cover, in the order they're drawn */
++    uint8_t first[BANDS], last[BANDS];
++    uint16_t layers[FA_LAYERS], covers[FA_LAYERS];   /* the patches on it, and where in `under` each one's cells start */
++    uint8_t layer_count;
++    int picture;                /* -1: none of the pack's */
++} grid_t;
++
++static void changed(grid_t *g, unsigned y, unsigned x0, unsigned x1)
++{
++    uint8_t *first = &g->first[y / BAND_ROWS], *last = &g->last[y / BAND_ROWS];
++    if (*last < *first) {
++        *first = (uint8_t)x0;
++        *last = (uint8_t)x1;
++        return;
++    }
++    *first = x0 < *first ? (uint8_t)x0 : *first;
++    *last = x1 > *last ? (uint8_t)x1 : *last;
++}
++
++static void stand_alone(const pack_t *p, uint32_t offset, grid_t *g)
++{
++    code_t c = code_from(p, offset);
++    uint8_t rows[2][FA_SIDE + 1] = {0};
++    for (unsigned y = 0; y < FA_SIDE; y++) {
++        uint8_t *row = rows[y & 1], *to = g->cells + y * FA_SIDE;
++        next_row(&c, p->odds, FA_ALONE, rows[~y & 1], row, FA_SIDE);
++        unsigned x0 = 0, x1 = FA_SIDE - 1;
++        while (x0 < FA_SIDE && row[x0] == to[x0]) {
++            x0++;
++        }
++        if (x0 == FA_SIDE) {
++            continue;
++        }
++        while (row[x1] == to[x1]) {
++            x1--;
++        }
++        memcpy(to + x0, row + x0, x1 - x0 + 1);
++        changed(g, y, x0, x1);
++    }
++}
++
++static void build_on(const pack_t *p, uint32_t offset, grid_t *g)
++{
++    code_t c = code_from(p, offset);
++    const uint8_t *odds = p->odds;
++    static const uint8_t EDGE[FA_SIDE + 1];
++    uint8_t was[FA_SIDE + 1] = {0};     /* the row above, before */
++    bool stays[FA_SIDE + 1];            /* and which of its cells are as they were */
++    memset(stays, true, sizeof(stays));
++    for (unsigned y = 0; y < FA_SIDE; y++) {
++        uint8_t *row = g->cells + y * FA_SIDE;
++        const uint8_t *above = y ? row - FA_SIDE : EDGE;
++        uint8_t west = 0, west_was = 0;
++        bool west_stays = true, nw_stays = true;
++        int x0 = -1, x1 = -1;
++        for (unsigned x = 0; x < FA_SIDE; x++) {
++            const uint8_t old = row[x];
++            const bool more = x + 1 < FA_SIDE;
++            unsigned k = west_stays | stays[x] << 1 | stays[x + 1] << 2 | nw_stays << 3 | (old == west_was) << 4 |
++                         (old == was[x]) << 5 | (more && row[x + 1] == old) << 6;
++            const bool same = yes(&c, odds[FA_SAME + k]);
++            uint8_t v = old;
++            if (!same) {
++                const uint8_t n = above[x], ne = more ? above[x + 1] : 0, nw = x ? above[x - 1] : 0;
++                k = (west == old) | (n == old) << 1 | (west == n) << 2 | (n == ne) << 3 | (west == nw) << 4;
++                if (west != old && yes(&c, odds[FA_WEST + k])) {
++                    v = west;
++                } else if (n != old && n != west && yes(&c, odds[FA_NORTH + k])) {
++                    v = n;
++                } else {
++                    v = color(&c, odds, n);
++                }
++                row[x] = v;
++                x0 = x0 < 0 ? (int)x : x0;
++                x1 = (int)x;
++            }
++            nw_stays = stays[x];
++            stays[x] = west_stays = same;
++            was[x] = west_was = old;
++            west = v;
++        }
++        if (x0 >= 0) {
++            changed(g, y, (unsigned)x0, (unsigned)x1);
++        }
++    }
++}
++
++/* Draws a patch, keeping what it covers in `under` from *kept on, or puts that back. NULL grid: only counts, in *kept. */
++static void patch(const pack_t *p, unsigned n, grid_t *g, unsigned *kept, bool draw)
++{
++    const fa_patch_t *q = &p->patches[n];
++    if (!q->w || !q->h) {
++        return;
++    }
++    code_t c = code_from(p, q->offset);
++    uint8_t rows[2][FA_SIDE + 1] = {0};
++    for (unsigned y = 0; y < q->h; y++) {
++        uint8_t *row = rows[y & 1];
++        next_row(&c, p->odds, FA_PATCH, rows[~y & 1], row, q->w);
++        unsigned drawn = 0;
++        for (unsigned x = 0; x < q->w; x++) {
++            if (!row[x]) {
++                continue;
++            }
++            drawn++;
++            if (g) {
++                uint8_t *cell = &g->cells[(q->y + y) * FA_SIDE + q->x + x];
++                if (draw) {
++                    g->under[*kept] = *cell;
++                }
++                *cell = draw ? row[x] : g->under[*kept];
++            }
++            ++*kept;
++        }
++        if (g && drawn) {
++            changed(g, q->y + y, q->x, q->x + q->w - 1u);
++        }
++    }
++}
++
++/* Shows step s with a look of its clip's. */
++static void show(const pack_t *p, const fa_clip_t *k, const fa_step_t *s, unsigned look, grid_t *g)
++{
++    uint16_t layers[FA_LAYERS];
++    unsigned count = 0;
++    for (; count < s->fixed; count++) {
++        layers[count] = (uint16_t)(s->patch + count);
++    }
++    if (k->looks > 1) {
++        layers[count++] = (uint16_t)(s->patch + s->fixed + look);
++    }
++    if (g->picture == s->picture && count == g->layer_count && !memcmp(layers, g->layers, count * sizeof(layers[0]))) {
++        return;
++    }
++    while (g->layer_count) {
++        unsigned at = g->covers[--g->layer_count];
++        patch(p, g->layers[g->layer_count], g, &at, false);
++    }
++    unsigned from = s->picture;
++    while (!(p->pictures[from] & FA_KEY)) {
++        from--;
++    }
++    if (g->picture >= (int)from && g->picture <= s->picture) {
++        from = (unsigned)g->picture + 1;
++    }
++    for (; from <= s->picture; from++) {
++        uint32_t at = p->pictures[from];
++        if (at & FA_KEY) {
++            stand_alone(p, at & ~FA_KEY, g);
++        } else {
++            build_on(p, at, g);
++        }
++    }
++    g->picture = s->picture;
++    unsigned kept = 0;
++    for (; g->layer_count < count; g->layer_count++) {
++        g->layers[g->layer_count] = layers[g->layer_count];
++        g->covers[g->layer_count] = (uint16_t)kept;
++        patch(p, layers[g->layer_count], g, &kept, true);
++    }
++}
++
++const char *fa_check(const uint8_t *bytes, size_t size)
++{
++    if (size < sizeof(fa_header_t)) {
 +        return "too short";
 +    }
-+    const pack_t p = pack_at(bytes, size);
-+    const fa_header_t *h = p.head;
-+    if (h->size != size || h->width != MUSE_PX_W || h->height != MUSE_PX_H || h->colors < 2 || h->colors > FA_COLORS_MAX ||
-+        !h->clips || h->clips > FA_CLIPS_MAX || !h->frames || h->frames > FA_FRAMES_MAX) {
++    const fa_header_t *h = (const fa_header_t *)bytes;
++    if (h->size != size || h->side != FA_SIDE || !h->palettes || h->palettes > FA_PALETTES_MAX || !h->clips ||
++        h->clips > FA_CLIPS_MAX || !h->steps || h->steps > FA_STEPS_MAX || h->patches > FA_PATCHES_MAX || !h->pictures ||
++        h->pictures > FA_PICTURES_MAX) {
 +        return "bad header";
 +    }
-+    size_t data = sizeof(*h) + h->clips * sizeof(fa_clip_t) + h->frames * sizeof(fa_frame_t);
++    const size_t data = data_at(h);
 +    if (data >= size) {
 +        return "too short";
 +    }
++    const pack_t p = pack_at(bytes, size);
 +    if (h->play[FA_IDLE][0] == FA_NONE) {
 +        return "no idle clip";
 +    }
@@ -5604,39 +5745,60 @@ index 00000000..c1a7190a
 +            }
 +        }
 +    }
++    unsigned chain = 0;
++    for (unsigned i = 0; i < h->pictures; i++) {
++        uint32_t at = p.pictures[i] & ~FA_KEY;
++        chain = p.pictures[i] & FA_KEY ? 1 : chain + 1;
++        if ((!i && !(p.pictures[i] & FA_KEY)) || chain > FA_CHAIN_MAX || at < data || at >= size) {
++            return "bad picture";
++        }
++    }
++    for (unsigned i = 0; i < h->patches; i++) {
++        const fa_patch_t *q = &p.patches[i];
++        if (q->w && q->h && (q->x + q->w > FA_SIDE || q->y + q->h > FA_SIDE || q->offset < data || q->offset >= size)) {
++            return "bad patch";
++        }
++    }
 +    for (unsigned c = 0; c < h->clips; c++) {
 +        const fa_clip_t *k = &p.clips[c];
-+        if (!k->frames || k->first + k->frames > h->frames || k->kind >= FA_KINDS || !k->looks || k->frames % k->looks ||
-+            (k->looks > 1) != (k->kind == FA_MOUTH || k->kind == FA_LEVEL)) {
++        const bool looks = k->kind == FA_MOUTH || k->kind == FA_LEVEL;
++        if (!k->steps || k->first + k->steps > h->steps || k->kind >= FA_KINDS || !k->looks || (k->looks > 1) != looks ||
++            k->palette >= h->palettes) {
 +            return "bad clip";
 +        }
-+    }
-+    for (unsigned f = 0; f < h->frames; f++) {
-+        const fa_frame_t *r = &p.frames[f];
-+        size_t end = f + 1u < h->frames ? p.frames[f + 1].offset : size;
-+        if (r->offset < data || r->offset >= end || end > size || r->ms < 20 || r->back > f) {
-+            return "bad frame";
-+        }
-+    }
-+    /* Every frame, on the one it builds on: what the screen will ask for can't fail then. */
-+    for (unsigned f = 0; f < h->frames; f++) {
-+        if (!show(&p, (int)f, p.frames[f].back == 1 ? (int)f - 1 : -1, scratch)) {
-+            return "bad picture";
++        for (unsigned i = k->first; i < k->first + k->steps; i++) {
++            const fa_step_t *s = &p.steps[i];
++            if (s->picture >= h->pictures || s->ms < 20 || s->fixed + looks > FA_LAYERS ||
++                s->patch + s->fixed + (looks ? k->looks : 0u) > h->patches) {
++                return "bad step";
++            }
++            unsigned under = 0;
++            for (unsigned n = 0; n < s->fixed; n++) {
++                patch(&p, s->patch + n, NULL, &under, false);
++            }
++            for (unsigned n = 0; n < (looks ? k->looks : 1u); n++) {
++                unsigned all = under;
++                if (looks) {
++                    patch(&p, s->patch + s->fixed + n, NULL, &all, false);
++                }
++                if (all > FA_UNDER) {
++                    return "too much covered";
++                }
++            }
 +        }
 +    }
 +    return NULL;
 +}
 +
-+/* ---- Which frame ---- */
++/* ---- What shows when ---- */
 +
 +static struct {
 +    int state;                  /* fa_state_t, -1: none yet */
 +    unsigned variant;
 +    float since;                /* the pose's clock when this clip's round began */
-+    int shown;                  /* the frame on the grid, -1: none of the pack's */
 +    muse_speaking_t speech;
 +    float last_t;
-+} s_play = { .state = -1, .shown = -1 };
++} s_play = { .state = -1 };
 +
 +static fa_state_t state_of(const muse_pose_t *p)
 +{
@@ -5673,10 +5835,11 @@ index 00000000..c1a7190a
 +
 +static unsigned step_ms(const pack_t *p, const fa_clip_t *k, unsigned step)
 +{
-+    return p->frames[k->first + step * k->looks].ms;
++    return p->steps[k->first + step].ms;
 +}
 +
-+static int frame_for(const pack_t *p, const muse_pose_t *pose)
++/* The step a pose shows, of *clip, and which of its looks. */
++static const fa_step_t *step_for(const pack_t *p, const muse_pose_t *pose, const fa_clip_t **clip, unsigned *look)
 +{
 +    float dt = s_play.last_t > 0 ? pose->t - s_play.last_t : 0.04f;
 +    s_play.last_t = pose->t;
@@ -5690,41 +5853,39 @@ index 00000000..c1a7190a
 +        s_play.since = pose->t;
 +    }
 +    const fa_clip_t *k = &p->clips[p->head->play[s][s_play.variant]];
-+    unsigned steps = k->frames / k->looks, step = 0;
++    unsigned step = 0;
 +    int left = (int)((pose->t - s_play.since) * 1000.0f);
 +    while (left >= (int)step_ms(p, k, step)) {
 +        left -= (int)step_ms(p, k, step);
-+        if (++step < steps) {
++        if (++step < k->steps) {
 +            continue;
 +        }
 +        if (k->kind == FA_HOLD) {
-+            step = steps - 1;
++            step = k->steps - 1u;
 +            break;
 +        }
 +        s_play.variant = (s_play.variant + 1) % variants(p->head, s);
 +        k = &p->clips[p->head->play[s][s_play.variant]];
-+        steps = k->frames / k->looks;
 +        step = 0;
 +        if (left > 5000) {
 +            left = 0;           /* the drawing had stopped: no catching up */
 +        }
 +        s_play.since = pose->t - left / 1000.0f;
 +    }
-+    unsigned look = 0;
++    *clip = k;
++    *look = 0;
 +    if (k->looks > 1) {
 +        /* A reply without sound still moves its mouth, less (avatar/muse_pixel.c's rhythm). */
 +        float open = k->kind == FA_MOUTH ? s_play.speech.mouth * (s_play.speech.heard_voice ? 1.3f : 1.0f) : pose->level * 1.6f;
 +        int n = (int)(open * k->looks);
-+        look = n < 0 ? 0 : n >= k->looks ? k->looks - 1u : (unsigned)n;
++        *look = n < 0 ? 0 : n >= k->looks ? k->looks - 1u : (unsigned)n;
 +    }
-+    return (int)(k->first + step * k->looks + look);
++    return &p->steps[k->first + step];
 +}
 +
 +/* ---- Its partition ---- */
 +
 +#ifdef ESP_PLATFORM
-+_Static_assert(FA_COLORS_MAX == MUSE_FLASH_AVATAR_COLORS, "the renderer's palette holds a pack's");
-+
 +#include <stdlib.h>
 +
 +#include "esp_log.h"
@@ -5741,13 +5902,17 @@ index 00000000..c1a7190a
 +static const esp_partition_t *s_part;
 +static const uint8_t *s_map;            /* the partition, mapped */
 +static esp_partition_mmap_handle_t s_mapped;
-+static SemaphoreHandle_t s_lock;        /* around the grid's frame and the pack's going away */
++static SemaphoreHandle_t s_lock;        /* around what's drawn and the pack's going away */
 +static pack_t s_pack;                   /* bytes NULL: none */
++static grid_t *s_grid;                  /* from the first character on */
++static const uint16_t *s_palette;       /* the clip's, in flash */
++static uint16_t s_colors[FA_COLORS];    /* and here, to draw with */
++static bool s_on;                       /* the last render drew the character */
 +static uint32_t s_size, s_next;         /* the pack being written, and how much of it is */
 +
 +static uint32_t crc_of(const uint8_t *pack, size_t size)
 +{
-+    size_t from = offsetof(fa_header_t, width);
++    size_t from = offsetof(fa_header_t, side);
 +    return esp_rom_crc32_le(0, pack + from, size - from);
 +}
 +
@@ -5765,12 +5930,26 @@ index 00000000..c1a7190a
 +    return s_map;
 +}
 +
-+static void use(size_t size)
++/* The pack in the map, or none. False: no memory to draw it with. */
++static bool use(size_t size)
 +{
++    if (size && !s_grid) {
++        grid_t *g = malloc(sizeof(*g));
++        if (!g) {
++            return false;
++        }
++        s_grid = g;
++    }
 +    xSemaphoreTake(s_lock, portMAX_DELAY);
 +    s_pack = size ? pack_at(s_map, size) : (pack_t){0};
-+    s_play.state = s_play.shown = -1;
++    s_play.state = -1;
++    s_palette = NULL;
++    if (size) {
++        memset(s_grid, 0, sizeof(*s_grid));
++        s_grid->picture = -1;
++    }
 +    xSemaphoreGive(s_lock);
++    return true;
 +}
 +
 +void muse_flash_avatar_init(void)
@@ -5787,37 +5966,79 @@ index 00000000..c1a7190a
 +    const fa_header_t *h = (const fa_header_t *)s_map;
 +    /* It was looked through as it came: the checksum says whether it's still that. */
 +    if (!memcmp(h->magic, FA_MAGIC, sizeof(h->magic)) && h->size > sizeof(*h) && h->size <= s_part->size &&
-+        crc_of(s_map, h->size) == h->crc) {
-+        use(h->size);
-+        ESP_LOGI(TAG, "a character of its owner's: %u frames, %u bytes", h->frames, (unsigned)h->size);
++        crc_of(s_map, h->size) == h->crc && use(h->size)) {
++        ESP_LOGI(TAG, "a character of its owner's: %u pictures, %u bytes", h->pictures, (unsigned)h->size);
 +    }
 +}
 +
-+bool muse_flash_avatar_render(const muse_pose_t *pose, uint8_t *fb, uint16_t *pal, uint16_t *dim, uint16_t background)
++bool muse_flash_avatar_render(const muse_pose_t *pose)
 +{
 +    if (!s_lock || xSemaphoreTake(s_lock, 0) != pdTRUE) {
-+        return s_lock && s_pack.bytes;   /* one is on its way in or out: the last frame stays */
++        return s_on;            /* one is on its way in or out: the last frame stays */
 +    }
 +    /* An owner change erases the partition (main/owner_data.c), and the picture with it. */
 +    if (s_pack.bytes && memcmp(s_pack.head->magic, FA_MAGIC, sizeof(s_pack.head->magic))) {
 +        s_pack = (pack_t){0};
-+        s_play.state = s_play.shown = -1;
 +    }
-+    bool on = s_pack.bytes;
-+    if (on) {
-+        int n = frame_for(&s_pack, pose);
-+        if (n != s_play.shown) {
-+            s_play.shown = show(&s_pack, n, s_play.shown, fb) ? n : -1;
-+        }
-+        for (unsigned i = 0; i < s_pack.head->colors; i++) {
-+            uint16_t c = i ? s_pack.head->palette[i] : background;
-+            pal[i] = c;
-+            /* The edge of each cell, at three quarters: the enlarged pixels' faint grid. */
-+            dim[i] = i ? (uint16_t)(c - ((c >> 2) & 0x39e7)) : c;
++    s_on = s_pack.bytes;
++    if (s_on) {
++        const fa_clip_t *clip;
++        unsigned look;
++        const fa_step_t *step = step_for(&s_pack, pose, &clip, &look);
++        show(&s_pack, clip, step, look, s_grid);
++        const uint16_t *palette = s_pack.palettes + clip->palette * FA_COLORS;
++        if (palette != s_palette) {
++            s_palette = palette;
++            memcpy(s_colors, palette, sizeof(s_colors));
++            memset(s_grid->first, 0, sizeof(s_grid->first));
++            memset(s_grid->last, FA_SIDE - 1, sizeof(s_grid->last));
 +        }
 +    }
 +    xSemaphoreGive(s_lock);
-+    return on;
++    return s_on;
++}
++
++bool muse_flash_avatar_on(void)
++{
++    return s_on;
++}
++
++void muse_flash_avatar_scale(uint16_t *dst, int stride_px, int px, int x0, int x1, int y0, int y1)
++{
++    const uint32_t step = (FA_SIDE << 16) / px;     /* cells a pixel, in 65536ths */
++    const uint16_t *done = NULL;
++    uint32_t done_row = 0;
++    for (int y = y0; y <= y1; y++, dst += stride_px) {
++        uint32_t row = y * step >> 16;
++        if (done && row == done_row) {
++            memcpy(dst, done, (x1 - x0 + 1) * sizeof(*dst));
++            continue;
++        }
++        const uint8_t *cells = s_grid->cells + row * FA_SIDE;
++        uint32_t at = x0 * step;
++        for (int i = 0; i <= x1 - x0; i++, at += step) {
++            dst[i] = s_colors[cells[at >> 16]];
++        }
++        done = dst;
++        done_row = row;
++    }
++}
++
++bool muse_flash_avatar_changed(int *x0, int *x1, int *y0, int *y1)
++{
++    for (int b = 0; b < BANDS; b++) {
++        if (s_grid->last[b] < s_grid->first[b]) {
++            continue;
++        }
++        *x0 = s_grid->first[b];
++        *x1 = s_grid->last[b];
++        *y0 = b * BAND_ROWS;
++        *y1 = *y0 + BAND_ROWS - 1;
++        s_grid->first[b] = 1;
++        s_grid->last[b] = 0;
++        return true;
++    }
++    return false;
 +}
 +
 +void muse_flash_avatar_status(muse_flash_avatar_status_t *out)
@@ -5829,9 +6050,9 @@ index 00000000..c1a7190a
 +    out->room = s_part->size;
 +    xSemaphoreTake(s_lock, portMAX_DELAY);
 +    if (s_pack.bytes) {
-+        out->size = s_pack.size;
++        out->size = s_pack.head->size;
 +        out->crc = s_pack.head->crc;
-+        out->frames = s_pack.head->frames;
++        out->pictures = s_pack.head->pictures;
 +        memcpy(out->name, s_pack.head->name, sizeof(s_pack.head->name));
 +    }
 +    xSemaphoreGive(s_lock);
@@ -5884,12 +6105,7 @@ index 00000000..c1a7190a
 +    if (h->size != size || h->crc != crc || crc_of(s_map, size) != crc) {
 +        return "checksum";
 +    }
-+    uint8_t *scratch = malloc(CELLS);
-+    if (!scratch) {
-+        return "memory";
-+    }
-+    const char *wrong = fa_check(s_map, size, scratch);
-+    free(scratch);
++    const char *wrong = fa_check(s_map, size);
 +    if (wrong) {
 +        ESP_LOGE(TAG, "not a character: %s", wrong);
 +        return "invalid";
@@ -5897,8 +6113,7 @@ index 00000000..c1a7190a
 +    if (esp_partition_write(s_part, 0, FA_MAGIC, sizeof(FA_MAGIC)) != ESP_OK || !map()) {
 +        return "flash";
 +    }
-+    use(size);
-+    return NULL;
++    return use(size) ? NULL : "memory";
 +}
 +
 +const char *muse_flash_avatar_clear(void)
@@ -5913,10 +6128,10 @@ index 00000000..c1a7190a
 +#endif
 diff --git a/esp32/components/muse/muse_flash_avatar.h b/esp32/components/muse/muse_flash_avatar.h
 new file mode 100644
-index 00000000..dc37349e
+index 00000000..c92cd237
 --- /dev/null
 +++ b/esp32/components/muse/muse_flash_avatar.h
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,180 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -5948,32 +6163,62 @@ index 00000000..dc37349e
 + * A personal character kept as data in the `avatar` flash partition and drawn
 + * in place of the built-in one, on boards without PSRAM (CONFIG_MUSE_AVATAR_FLASH).
 + *
-+ * Its frames are read where they lie in flash and decoded over the renderer's
-+ * own 64x64 grid, so it takes no RAM of its own. A pack comes over USB
-+ * (main/cardis_avatar.c), from the page that makes it.
++ * It is drawn on a grid of its own, FA_SIDE cells square: a whole 240 px panel
++ * at two pixels a cell. The grid and what a patch covers take 17 KB, from when
++ * there is a character on. A pack comes over USB (main/cardis_avatar.c), from
++ * the page that makes it.
 + *
-+ * All numbers are little-endian. The file is a fa_header_t, then `clips`
-+ * fa_clip_t, then `frames` fa_frame_t, then the frames' data.
++ * All numbers are little-endian. The file is a fa_header_t, then, one after
++ * the other, `palettes` of FA_COLORS RGB565 colours, `clips` fa_clip_t, `steps`
++ * fa_step_t, `patches` fa_patch_t, a uint32_t for each of `pictures`, FA_ODDS
++ * bytes of odds, and the coded data.
 + *
-+ * A frame is a list of operations that fills the grid row by row, 4096 cells
-+ * in all. An operation's top two bits say what it does, the other six how many
-+ * cells it covers, less one:
++ * A clip is a list of steps. A step shows a picture, which steps and clips can
++ * share, with patches over it: small drawings, such as a mouth or a sign, whose
++ * colour 0 lets the picture show through.
 + *
-+ *   00  they stay as they are in the frame this one builds on (the
-+ *       background, where it builds on none)
-+ *   01  all of the colour in the next byte
-+ *   10  each is the cell above it
-+ *   11  each has its own colour, packed from the lowest bit up: 4 bits each in
-+ *       a pack of 16 colours or fewer, 5 bits in one of more. The last byte is
-+ *       padded.
++ * A picture's number is where its data starts, from the pack's start, with
++ * FA_KEY set where it stands alone; else it builds on the picture before it.
++ *
++ * Coded data is one arithmetic code: a cell at a time, row by row, each from
++ * yes-or-no questions whose odds are in the pack, in 256ths of a yes.
++ *
++ *   A cell of a picture that builds on another: is it as it was? Else, is it
++ *   its west neighbour's colour, or its north one's? Else its colour, five
++ *   questions, the highest bit first.
++ *
++ *   A cell of a picture that stands alone, and of a patch: is it its west
++ *   neighbour's colour, its north one's, its north-east one's? Else its colour.
++ *
++ * A question whose answer the ones before it gave isn't asked. Which odds one
++ * has is told by the cells around (muse_flash_avatar.c, next_row and build_on);
++ * past an edge they are colour 0.
 + */
-+#define FA_MAGIC "MUSEAV1"      /* and its NUL: eight bytes, written last */
-+#define FA_COLORS_MAX 32
++#define FA_MAGIC "MUSEAV2"      /* and its NUL: eight bytes, written last */
++#define FA_SIDE 120
++#define FA_COLORS 32
++#define FA_PALETTES_MAX 32
 +#define FA_CLIPS_MAX 32
-+#define FA_FRAMES_MAX 512
++#define FA_STEPS_MAX 1024
++#define FA_PATCHES_MAX 4096
++#define FA_PICTURES_MAX 512
++#define FA_KEY 0x80000000u
++#define FA_CHAIN_MAX 48         /* pictures in a row that build on one another */
++#define FA_LAYERS 4             /* patches at once */
++#define FA_UNDER 2048           /* cells they cover, together */
 +#define FA_VARIANTS 4           /* clips one state can take turns with */
-+#define FA_CHAIN_MAX 64         /* frames a frame may build on, one on the other */
 +#define FA_NONE 0xff
++
++/* The odds, by question. */
++enum {
++    FA_SAME = 0,                /* 128: as it was? */
++    FA_WEST = 128,              /* 32, after a no */
++    FA_NORTH = 160,             /* 32 */
++    FA_ALONE = 192,             /* 3 x 64, west, north and north-east, of a picture that stands alone */
++    FA_PATCH = 384,             /* 3 x 64, the same, of a patch */
++    FA_COLOR = 576,             /* 32 x 32: by the north neighbour's colour, then the bits so far behind a 1 */
++    FA_ODDS = 1600,
++};
 +
 +/* What Muse is doing, in the order of fa_header_t's `play`. */
 +typedef enum {
@@ -5991,8 +6236,8 @@ index 00000000..dc37349e
 +
 +typedef enum {
 +    FA_LOOP,        /* again and again */
-+    FA_HOLD,        /* once, then its last frame stays */
-+    FA_MOUTH,       /* each moment has `looks` frames, from a closed mouth to an open one */
++    FA_HOLD,        /* once, then its last step stays */
++    FA_MOUTH,       /* each step has `looks` patches, from a closed mouth to an open one */
 +    FA_LEVEL,       /* the same, by how loud the microphone hears its owner */
 +    FA_KINDS,
 +} fa_kind_t;
@@ -6001,43 +6246,58 @@ index 00000000..dc37349e
 +    char magic[8];
 +    uint32_t size;              /* of the whole pack */
 +    uint32_t crc;               /* CRC32 of what follows it, to the end */
-+    uint8_t width, height;      /* MUSE_PX_W, MUSE_PX_H */
-+    uint8_t colors;             /* 2 to FA_COLORS_MAX; colour 0 is the background, whatever `palette` says */
++    uint8_t side;               /* FA_SIDE */
++    uint8_t palettes;
 +    uint8_t clips;
-+    uint16_t frames;
-+    uint16_t reserved;
++    uint8_t reserved;
++    uint16_t steps, patches, pictures, reserved2;
 +    char name[32];              /* UTF-8, for its owner to know it by */
-+    uint16_t palette[FA_COLORS_MAX];   /* RGB565 */
 +    uint8_t play[FA_STATES][FA_VARIANTS];   /* each state's clips, in turns; FA_NONE after the last. Idle has one */
 +} fa_header_t;
 +
 +typedef struct {
-+    uint16_t first, frames;     /* in the frames' list */
++    uint16_t first, steps;      /* in the steps' list */
 +    uint8_t kind;               /* fa_kind_t */
-+    uint8_t looks;              /* 1, or FA_MOUTH's and FA_LEVEL's: `frames` is a multiple of it */
-+    uint16_t reserved;
++    uint8_t looks;              /* 1, or more for FA_MOUTH and FA_LEVEL */
++    uint8_t palette;
++    uint8_t reserved;
 +} fa_clip_t;
 +
 +typedef struct {
-+    uint32_t offset;            /* of its data, from the pack's start; it ends where the next one's starts */
++    uint16_t picture;
 +    uint16_t ms;                /* how long it shows */
-+    uint8_t back;               /* 0: it stands alone; else it builds on the frame that many before it */
++    uint16_t patch;             /* its first: `fixed` of them that always show, then one for each look */
++    uint8_t fixed;
 +    uint8_t reserved;
-+} fa_frame_t;
++} fa_step_t;
 +
-+_Static_assert(sizeof(fa_header_t) == 156 && sizeof(fa_clip_t) == 8 && sizeof(fa_frame_t) == 8, "the pack's layout");
++typedef struct {
++    uint32_t offset;            /* of its data, from the pack's start. Patches can share it */
++    uint8_t x, y, w, h;         /* w or h 0: nothing to draw */
++} fa_patch_t;
 +
-+/* NULL, or what is wrong with a whole pack of size bytes. scratch: MUSE_PX_W * MUSE_PX_H bytes. The magic isn't looked
-+ * at: it's the last thing written. */
-+const char *fa_check(const uint8_t *pack, size_t size, uint8_t *scratch);
++_Static_assert(sizeof(fa_header_t) == 96 && sizeof(fa_clip_t) == 8 && sizeof(fa_step_t) == 8 && sizeof(fa_patch_t) == 8,
++               "the pack's layout");
 +
-+/* Finds the pack in flash, once, at the start. muse_flash_avatar_render (muse_pixel.h) draws it. */
++/* NULL, or what is wrong with a whole pack of size bytes. The magic isn't looked at: it's the last thing written. */
++const char *fa_check(const uint8_t *pack, size_t size);
++
++/* Finds the pack in flash, once, at the start. */
 +void muse_flash_avatar_init(void);
++
++/* The rest of the drawing is on the UI's task. Draws the pose on the character's grid; false: there's none. */
++bool muse_flash_avatar_render(const muse_pose_t *pose);
++/* Whether the last render drew it. */
++bool muse_flash_avatar_on(void);
++/* As muse_pixel_scale, of a square of px pixels. */
++void muse_flash_avatar_scale(uint16_t *dst, int stride_px, int px, int x0, int x1, int y0, int y1);
++/* What changed since it was last asked, a rectangle a call, in cells, edges included: false once there's no more. */
++bool muse_flash_avatar_changed(int *x0, int *x1, int *y0, int *y1);
 +
 +typedef struct {
 +    uint32_t room;              /* the partition's size; 0: this unit has none */
 +    uint32_t size, crc;         /* the pack shown, 0: none */
-+    uint16_t frames;
++    uint16_t pictures;
 +    char name[33];
 +} muse_flash_avatar_status_t;
 +void muse_flash_avatar_status(muse_flash_avatar_status_t *out);
@@ -6079,7 +6339,7 @@ index 22e5ef92..615f531a 100644
      if (!strcmp(line, "review.next") || !strcmp(line, "review.prev")) {
          set_asleep(false, "reply review");
 diff --git a/esp32/components/muse/muse_lang.c b/esp32/components/muse/muse_lang.c
-index 9eb67456..fc1f55f2 100644
+index 9eb67456..93a2a1d4 100644
 --- a/esp32/components/muse/muse_lang.c
 +++ b/esp32/components/muse/muse_lang.c
 @@ -326,6 +326,9 @@ static const muse_lang_entry_t MENU[] = {
@@ -6092,8 +6352,18 @@ index 9eb67456..fc1f55f2 100644
      { "Phone setup", "Config. pelo celular" },
      { "Status", "Status" },
      { "Battery", "Bateria" },
+@@ -346,6 +349,9 @@ static const muse_lang_entry_t MENU[] = {
+     { "Esc Cancel", "Esc Cancelar" },
+     { LV_SYMBOL_DOWN " Down", LV_SYMBOL_DOWN " Descer" },
+     { "Down " LV_SYMBOL_RIGHT, "Descer " LV_SYMBOL_RIGHT },
++    { "Down", "Descer" },
++    { "Tap: %s", "Toque: %s" },
++    { "Hold: %s", "Segure: %s" },
+     /* Values */
+     { "On", "Ligado" },
+     { "Off", "Desligado" },
 diff --git a/esp32/components/muse/muse_menu.c b/esp32/components/muse/muse_menu.c
-index 61b2b656..b7c98e59 100644
+index 61b2b656..35bc48bd 100644
 --- a/esp32/components/muse/muse_menu.c
 +++ b/esp32/components/muse/muse_menu.c
 @@ -48,6 +48,12 @@
@@ -6109,7 +6379,22 @@ index 61b2b656..b7c98e59 100644
  
  static const char *TAG = "muse_menu";
  
-@@ -84,6 +90,9 @@ typedef enum {
+@@ -65,6 +71,14 @@ static const char *TAG = "muse_menu";
+ #define FONT_COMPACT (&lv_font_montserrat_14)
+ #endif
+ 
++/* A round panel's menu: a row's value goes under its name and everything is centred, or the circle's edge and the
++ * longer languages' values would cover the names. */
++#if CONFIG_MUSE_CARDIS
++#define ROUND (muse_board->round)
++#else
++#define ROUND false
++#endif
++
+ #define IDLE_CLOSE_S 30.0f      /* back to the face if left alone */
+ #define REFRESH_S 0.25f
+ 
+@@ -84,6 +98,9 @@ typedef enum {
      ITEM_SLEEP,
  #if CONFIG_MUSE_SMALL_FULL_REPLY
      ITEM_TEXT,
@@ -6119,7 +6404,7 @@ index 61b2b656..b7c98e59 100644
  #endif
      ITEM_PHONE,
      ITEM_WIFI,
-@@ -117,6 +126,9 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
+@@ -117,6 +134,9 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
      [ITEM_SLEEP] = "Auto-sleep",
  #if CONFIG_MUSE_SMALL_FULL_REPLY
      [ITEM_TEXT] = "Text size",
@@ -6129,7 +6414,7 @@ index 61b2b656..b7c98e59 100644
  #endif
      [ITEM_PHONE] = "Phone setup",
      [ITEM_WIFI] = "Wi-Fi",
-@@ -150,6 +162,9 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
+@@ -150,6 +170,9 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
      [ITEM_SLEEP] = "Change",
  #if CONFIG_MUSE_SMALL_FULL_REPLY
      [ITEM_TEXT] = "Change",
@@ -6139,7 +6424,37 @@ index 61b2b656..b7c98e59 100644
  #endif
      [ITEM_PHONE] = "Toggle",
      [ITEM_WIFI] = "Toggle",
-@@ -315,6 +330,38 @@ static const char *sleep_name(int secs)
+@@ -230,8 +253,17 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color,
+ static void set_text(lv_obj_t *l, const char *text)
+ {
+     text = muse_lang_menu(text);
++#if CONFIG_MUSE_CARDIS
++    /* One button for both hints: tapped it goes down, held it selects. */
++    char hint[40];
++    if (ROUND && (l == s_hint_down || l == s_hint_select) && muse_board->talk_button && muse_board->aux_button &&
++        !strcmp(muse_board->talk_button, muse_board->aux_button)) {
++        snprintf(hint, sizeof(hint), muse_lang_menu(l == s_hint_down ? "Tap: %s" : "Hold: %s"), text);
++        text = hint;
++    }
++#endif
+     if (strcmp(lv_label_get_text(l), text) != 0) {
+-        if (l == s_title || l == s_page) {
++        if (!ROUND && (l == s_title || l == s_page)) {
+             const lv_font_t *font = muse_lang_label_font(text, s_fine);
+             lv_obj_set_style_text_font(l, font, 0);
+             if (l == s_title) {
+@@ -276,6 +308,10 @@ static void page_hint(void)
+         return;
+     }
+     lv_obj_update_layout(s_page_box);
++    if (ROUND) {
++        int spare = lv_obj_get_content_height(s_page_box) - lv_obj_get_height(s_page);
++        lv_obj_set_y(s_page, spare > 0 ? spare / 2 : 0);
++    }
+     bool page = s_view == VIEW_STATUS || s_view == VIEW_BATTERY;
+     set_text(s_hint_down, lv_obj_get_scroll_bottom(s_page_box) > 0 ? s_down_text : (page ? "Back" : "Cancel"));
+ }
+@@ -315,6 +351,38 @@ static const char *sleep_name(int secs)
      return "Custom";
  }
  
@@ -6178,7 +6493,7 @@ index 61b2b656..b7c98e59 100644
  static void value_text(int item, char *buf, size_t n)
  {
      static const char *const WIFI_VALUES[] = { "Off", "Not set", "Joining", "On", "Failed", "Not found" };
-@@ -346,6 +393,11 @@ static void value_text(int item, char *buf, size_t n)
+@@ -346,6 +414,11 @@ static void value_text(int item, char *buf, size_t n)
      case ITEM_TEXT:
          strlcpy(buf, TEXT_NAMES[muse_settings_text_size()], n);
          break;
@@ -6190,7 +6505,17 @@ index 61b2b656..b7c98e59 100644
  #endif
      case ITEM_PHONE:
          strlcpy(buf, muse_settings_ble_on() ? "On" : "Off", n);
-@@ -607,6 +659,11 @@ static void activate(int item, int direction)
+@@ -484,6 +557,9 @@ static void refresh(void)
+         for (int i = 0; i < ITEM_COUNT; i++) {
+             value_text(i, buf, sizeof(buf));
+             set_text(s_values[i], buf);
++            if (ROUND) {
++                lv_obj_set_y(lv_obj_get_child(s_rows[i], 0), buf[0] ? 6 : 14);   /* a name alone: midway */
++            }
+         }
+         if (s_sel != s_shown_sel) {
+             for (int i = 0; i < ITEM_COUNT; i++) {
+@@ -607,6 +683,11 @@ static void activate(int item, int direction)
      case ITEM_TEXT:
          muse_settings_set_text_size((muse_settings_text_size() + (direction < 0 ? COUNT(TEXT_NAMES) - 1 : 1)) % COUNT(TEXT_NAMES));
          break;
@@ -6202,6 +6527,71 @@ index 61b2b656..b7c98e59 100644
  #endif
      case ITEM_PHONE:
          muse_ble_phone_setup(!muse_settings_ble_on());
+@@ -748,6 +829,52 @@ static int bar_slot(const muse_button_hint_t *icon)
+     }
+ }
+ 
++/* The round menu, on what muse_menu_build made for a rectangle. Sizes are of a 240 px panel, whose circle is 188 px
++ * wide at the list's top and bottom, 150 at the first hint and 104 at the second. */
++#if CONFIG_MUSE_CARDIS
++#define ROUND_LIST_Y 44
++#define ROUND_ROW_W 184
++#define ROUND_ROW_H 48
++#define ROUND_ROWS 3
++#define ROUND_HINT_Y 194
++
++static void round_label(lv_obj_t *l, const lv_font_t *font, int y, int w)
++{
++    lv_obj_set_style_text_font(l, muse_lang_montserrat(font), 0);
++    lv_obj_set_style_text_letter_space(l, 0, 0);
++    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
++    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
++    lv_obj_set_size(l, w, lv_font_get_line_height(font));
++    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, y);
++}
++
++static void make_round(lv_obj_t *rule)
++{
++    round_label(s_title, &lv_font_montserrat_12, 23, 138);
++    s_row_h = ROUND_ROW_H;
++    s_visible_rows = ROUND_ROWS;
++    lv_obj_set_style_pad_hor(s_list, 0, 0);
++    lv_obj_set_size(s_list, ROUND_ROW_W, ROUND_ROWS * ROUND_ROW_H);
++    lv_obj_align(s_list, LV_ALIGN_TOP_MID, 0, ROUND_LIST_Y);
++    for (int i = 0; i < ITEM_COUNT; i++) {
++        lv_obj_set_height(s_rows[i], ROUND_ROW_H);
++        lv_obj_set_style_pad_hor(s_rows[i], 4, 0);
++        lv_obj_set_style_radius(s_rows[i], 12, 0);
++        round_label(lv_obj_get_child(s_rows[i], 0), &lv_font_montserrat_16, 6, ROUND_ROW_W - 8);
++        round_label(s_values[i], &lv_font_montserrat_14, 26, ROUND_ROW_W - 8);
++    }
++    lv_obj_set_size(s_page_box, ROUND_ROW_W, ROUND_ROWS * ROUND_ROW_H);
++    lv_obj_align(s_page_box, LV_ALIGN_TOP_MID, 0, ROUND_LIST_Y);
++    lv_obj_set_style_text_font(s_page, muse_lang_montserrat(&lv_font_montserrat_14), 0);
++    lv_obj_set_style_text_align(s_page, LV_TEXT_ALIGN_CENTER, 0);
++    lv_obj_set_style_text_line_space(s_page, 2, 0);
++    lv_obj_add_flag(rule, LV_OBJ_FLAG_HIDDEN);
++    s_down_text = "Down";
++    round_label(s_hint_select, &lv_font_montserrat_14, ROUND_HINT_Y, 146);
++    round_label(s_hint_down, &lv_font_montserrat_12, ROUND_HINT_Y + 17, 108);
++}
++#endif
++
+ static void align_on_bar(lv_obj_t *l, int slot, int pad)
+ {
+     if (slot < 0) {
+@@ -860,6 +987,11 @@ void muse_menu_build(lv_obj_t *parent, int w, int h)
+     }
+     s_hint_select = label(s_root, font, COLOR_TEXT, "");
+     align_on_bar(s_hint_select, select, pad);
++#if CONFIG_MUSE_CARDIS
++    if (ROUND) {
++        make_round(rule);
++    }
++#endif
+ }
+ 
+ bool muse_menu_tick(float now)
 diff --git a/esp32/components/muse/muse_owner_keys.h b/esp32/components/muse/muse_owner_keys.h
 index c24f83b5..51e499ae 100644
 --- a/esp32/components/muse/muse_owner_keys.h
@@ -6221,25 +6611,6 @@ index c24f83b5..51e499ae 100644
 -    "epd_home"                         /* the Olighker e-paper's table: its vendor's, kept in place */
 +    "epd_home",                        /* the Olighker e-paper's table: its vendor's, kept in place */           \
 +    "stage"                            /* partitions_lilygo_t8_c3.csv: the next app, no owner's */
-diff --git a/esp32/components/muse/muse_pixel.h b/esp32/components/muse/muse_pixel.h
-index 2620e204..77da8943 100644
---- a/esp32/components/muse/muse_pixel.h
-+++ b/esp32/components/muse/muse_pixel.h
-@@ -50,6 +50,14 @@ uint32_t muse_pixel_accent(muse_mode_t mode);
-  * links a weak default), keeps THINKING's accent. */
- uint32_t muse_pixel_working_accent(void);
- 
-+#if CONFIG_MUSE_AVATAR_FLASH
-+/* A character its owner sent, in place of the one a renderer draws (muse_flash_avatar.h): draws the pose over the
-+ * renderer's grid, one colour number a cell, and sets the first of pal and dim, each of MUSE_FLASH_AVATAR_COLORS.
-+ * false: there's none, draw your own. */
-+#define MUSE_FLASH_AVATAR_COLORS 32
-+bool muse_flash_avatar_render(const muse_pose_t *pose, uint8_t *grid, uint16_t *pal, uint16_t *dim, uint16_t background);
-+#endif
-+
- /* Render one frame into Muse's own MUSE_PX_W x MUSE_PX_H grid. */
- void muse_pixel_render(const muse_pose_t *pose);
- 
 diff --git a/esp32/components/muse/muse_settings.c b/esp32/components/muse/muse_settings.c
 index 3b4b8dac..eae751d7 100644
 --- a/esp32/components/muse/muse_settings.c
@@ -6257,10 +6628,20 @@ index 3b4b8dac..eae751d7 100644
      .sleep_s = 300,   /* 5 min on battery; USB keeps its screen on (muse_board_t.screen_on_external_power) */
  #else
 diff --git a/esp32/components/muse/muse_ui.c b/esp32/components/muse/muse_ui.c
-index 5f5b15d0..4239e30c 100644
+index 5f5b15d0..eab74c66 100644
 --- a/esp32/components/muse/muse_ui.c
 +++ b/esp32/components/muse/muse_ui.c
-@@ -720,6 +720,18 @@ static lv_obj_t *s_ring;
+@@ -63,6 +63,9 @@
+ #include "muse_console.h"
+ #include "muse_lang.h"
+ #include "muse_link.h"
++#if CONFIG_MUSE_AVATAR_FLASH
++#include "muse_flash_avatar.h"
++#endif
+ #include "muse_mem.h"
+ #include "muse_menu.h"
+ #if CONFIG_MUSE_MIRROR
+@@ -720,6 +723,18 @@ static lv_obj_t *s_ring;
  static lv_obj_t *s_bar;     /* compact layout's stand-in for the ring */
  #if CONFIG_MUSE_SMALL_FULL_REPLY
  #define FULL_REPLY_TOP 18   /* under the compact status line */
@@ -6279,7 +6660,7 @@ index 5f5b15d0..4239e30c 100644
  static const lv_font_t *s_full_font;   /* the reply's font, from the Text size setting */
  static int s_full_size = -1;           /* the setting s_full_font was picked for */
  static int s_full_reply_h;  /* the caption's height while it fills the screen */
-@@ -879,8 +891,12 @@ static const char *const MODE_NAMES[MUSE_MODE_COUNT] = {
+@@ -879,8 +894,12 @@ static const char *const MODE_NAMES[MUSE_MODE_COUNT] = {
  #else
  #define MUSE_RING_BACKDROP 0
  #define STRIP_FORMAT LV_COLOR_FORMAT_RGB565
@@ -6292,7 +6673,7 @@ index 5f5b15d0..4239e30c 100644
  #define STRIPS LV_DRAW_SW_DRAW_UNIT_CNT
  
  #define DIRTY_RECTS_MAX 8       /* with the meter and labels, well inside LVGL's 32 areas */
-@@ -926,6 +942,15 @@ static uint32_t s_avatar_happy_seq;
+@@ -926,6 +945,15 @@ static uint32_t s_avatar_happy_seq;
  static uint32_t s_avatar_revision;
  static bool s_avatar_visible;
  #endif
@@ -6308,7 +6689,56 @@ index 5f5b15d0..4239e30c 100644
  static uint16_t *s_cells;       /* each cell's colour as last invalidated */
  static uint16_t *s_cell_row;    /* one screen row of Muse */
  static bool s_cells_valid;
-@@ -1215,6 +1240,9 @@ static void muse_image_init(void)
+@@ -1159,6 +1187,12 @@ static lv_result_t muse_dec_get_area(lv_image_decoder_t *dec, lv_image_decoder_d
+ #endif
+     }
+     if (!personal)
++#endif
++#if CONFIG_MUSE_AVATAR_FLASH
++    if (muse_flash_avatar_on()) {
++        muse_flash_avatar_scale((uint16_t *)buf->data, buf->header.stride / sizeof(uint16_t), dsc->header.w, full->x1,
++                                full->x2, y1, y2);
++    } else
+ #endif
+         muse_pixel_scale((uint16_t *)buf->data, buf->header.stride / sizeof(uint16_t), full->x1, full->x2, y1, y2);
+     area->x1 = full->x1;
+@@ -1187,15 +1221,31 @@ static void muse_dec_close(lv_image_decoder_t *dec, lv_image_decoder_dsc_t *dsc)
+     }
+ }
+ 
++#if CONFIG_MUSE_AVATAR_FLASH
++static int s_asked_px;          /* the canvas's size, as the layout has it */
++
++/* An owner's own character fills the board's canvas; the built-in one takes as much of it as whole cells do. */
++static int drawn_px(int px)
++{
++    int whole = s_canvas_px / MUSE_PX_W * MUSE_PX_W;
++    return muse_flash_avatar_on() || px < whole ? px : whole;
++}
++#endif
++
+ static void muse_image_init(void)
+ {
++    int px = s_canvas_px;
++#if CONFIG_MUSE_AVATAR_FLASH
++    s_asked_px = px;
++    px = drawn_px(px);
++#endif
+     s_muse_src.header.magic = LV_IMAGE_HEADER_MAGIC;
+     s_muse_src.header.cf = STRIP_FORMAT;
+-    s_muse_src.header.w = s_canvas_px;
+-    s_muse_src.header.h = s_canvas_px;
+-    s_muse_src.header.stride = s_canvas_px * sizeof(uint16_t);
++    s_muse_src.header.w = px;
++    s_muse_src.header.h = px;
++    s_muse_src.header.stride = px * sizeof(uint16_t);
+     s_muse_src.data = (const uint8_t *)&s_muse_src;   /* LVGL skips sources without data */
+-    muse_pixel_set_size(s_canvas_px);
++    muse_pixel_set_size(px);
+ 
+     for (int i = 0; i < STRIPS; i++) {
+         s_strips[i] = lv_draw_buf_create(s_canvas_px, STRIP_ROWS, STRIP_FORMAT, LV_STRIDE_AUTO);
+@@ -1215,6 +1265,9 @@ static void muse_image_init(void)
       * redraw per frame would take the C3's one core. Muse is drawn once and
       * stays on its first frame (invalidate_muse). */
      return;
@@ -6318,7 +6748,7 @@ index 5f5b15d0..4239e30c 100644
  #endif
      s_cells = heap_caps_malloc(MUSE_PX_W * MUSE_PX_H * sizeof(uint16_t), MUSE_BIG_CAPS);
      bool direct = muse_pixel_cell_rgb565 && s_canvas_px >= MUSE_PX_W;
-@@ -1270,15 +1298,41 @@ static void invalidate_muse(void)
+@@ -1270,15 +1323,41 @@ static void invalidate_muse(void)
  #endif
      int size = (int)s_muse_src.header.w;
      bool direct = muse_pixel_cell_rgb565 && size >= MUSE_PX_W;
@@ -6360,7 +6790,7 @@ index 5f5b15d0..4239e30c 100644
          if (!direct) {
              int32_t y = cell_px(cy, size);
              muse_pixel_scale(s_cell_row, size, 0, size - 1, y, y);
-@@ -1293,11 +1347,15 @@ static void invalidate_muse(void)
+@@ -1293,11 +1372,15 @@ static void invalidate_muse(void)
                  x2 = cx;
              }
          }
@@ -6376,7 +6806,58 @@ index 5f5b15d0..4239e30c 100644
  
      int64_t merge_cells = (int64_t)DIRTY_MERGE_PX * MUSE_PX_W * MUSE_PX_H / (size * size);
      while (n > 1) {
-@@ -2575,7 +2633,7 @@ static void apply_text_size(void)
+@@ -1771,6 +1854,10 @@ static void build_speaker(lv_obj_t *face, int x, int y)
+ 
+ static void set_canvas_px(int px)
+ {
++#if CONFIG_MUSE_AVATAR_FLASH
++    s_asked_px = px;
++    px = drawn_px(px);
++#endif
+     if ((int)s_muse_src.header.w == px) {
+         return;
+     }
+@@ -1781,6 +1868,39 @@ static void set_canvas_px(int px)
+     lv_image_set_src(s_canvas, &s_muse_src);   /* picks up the new size */
+ }
+ 
++#if CONFIG_MUSE_AVATAR_FLASH
++/* A frame of an owner's own character, only what changed of it. False: there's none. */
++static bool draw_flash_avatar(const muse_pose_t *pose)
++{
++    static bool s_drawn;
++    bool on = muse_flash_avatar_render(pose);
++    if (on != s_drawn) {
++        s_drawn = on;
++        set_canvas_px(s_asked_px);
++        s_cells_valid = false;
++        lv_obj_invalidate(s_canvas);
++    }
++    if (!on) {
++        return false;
++    }
++    s_cells_valid = true;
++    lv_area_t at;
++    lv_obj_get_coords(s_canvas, &at);
++    const int px = (int)s_muse_src.header.w;
++    int x0, x1, y0, y1;
++    while (muse_flash_avatar_changed(&x0, &x1, &y0, &y1)) {
++        lv_area_t a = {
++            at.x1 + x0 * px / FA_SIDE,
++            at.y1 + y0 * px / FA_SIDE,
++            at.x1 + ((x1 + 1) * px + FA_SIDE - 1) / FA_SIDE - 1,
++            at.y1 + ((y1 + 1) * px + FA_SIDE - 1) / FA_SIDE - 1,
++        };
++        lv_obj_invalidate_area(s_canvas, &a);
++    }
++    return true;
++}
++#endif
++
+ static void move_muse_t(void *obj, int32_t t)
+ {
+     (void)obj;
+@@ -2575,7 +2695,7 @@ static void apply_text_size(void)
      }
      int cols;
      if (s_full_font == &lv_font_unscii_8) {
@@ -6385,7 +6866,7 @@ index 5f5b15d0..4239e30c 100644
          /* A third of the caption spare for characters wider than a byte. */
          while (lines > 1 && (cols + 1) * lines > MUSE_CAPTION_MAX * 2 / 3) {
              lines--;
-@@ -2589,7 +2647,7 @@ static void apply_text_size(void)
+@@ -2589,7 +2709,7 @@ static void apply_text_size(void)
       * bytes of the caption a character at most, but its pages without any
       * show in the Text size font, so no more of its rows than that has. */
  #if CONFIG_MUSE_CJK_FONT
@@ -6394,7 +6875,7 @@ index 5f5b15d0..4239e30c 100644
      int cjk_lines = full_rows(caption_font(), CJK_LINE_SPACE);
      cjk_lines = cjk_lines < lines ? cjk_lines : lines;
      while (cjk_lines > 1 && (3 * cjk_cols + 1) * cjk_lines > MUSE_CAPTION_MAX - 1) {
-@@ -2598,7 +2656,7 @@ static void apply_text_size(void)
+@@ -2598,7 +2718,7 @@ static void apply_text_size(void)
      muse_state_set_cjk_page(cjk_cols, cjk_lines);
  #endif
  #if CONFIG_MUSE_LATIN_FONT
@@ -6403,7 +6884,7 @@ index 5f5b15d0..4239e30c 100644
      int latin_lines = full_rows(&muse_font_latin_16, CAPTION_LINE_SPACE);
      latin_lines = latin_lines < lines ? latin_lines : lines;
      while (latin_lines > 1 && (3 * latin_cols + 1) * latin_lines > MUSE_CAPTION_MAX - 1) {
-@@ -3028,8 +3086,8 @@ static void build_screen(void)
+@@ -3028,8 +3148,8 @@ static void build_screen(void)
  #endif
  #if CONFIG_MUSE_SMALL_FULL_REPLY
          if (!s_long) {   /* the long layout has its own page of the reply */
@@ -6414,7 +6895,7 @@ index 5f5b15d0..4239e30c 100644
              apply_text_size();
          }
  #endif
-@@ -3077,6 +3135,15 @@ static void build_screen(void)
+@@ -3077,6 +3197,15 @@ static void build_screen(void)
          lv_obj_set_size(s_bar, 0, 3);
          lv_obj_set_style_bg_opa(s_bar, LV_OPA_COVER, 0);
          lv_obj_align(s_bar, LV_ALIGN_BOTTOM_LEFT, 0, 0);
@@ -6430,7 +6911,7 @@ index 5f5b15d0..4239e30c 100644
          return;
      }
      if (s_home) {
-@@ -4498,11 +4565,11 @@ static void set_full_reply(bool on)
+@@ -4498,11 +4627,11 @@ static void set_full_reply(bool on)
      s_full_reply = on;
      lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN, on);
      if (on) {
@@ -6444,7 +6925,7 @@ index 5f5b15d0..4239e30c 100644
          set_full_font();
      } else {
          lv_obj_set_size(s_caption_lbl, SMALL_BAND_W, caption_band_h());
-@@ -4776,6 +4843,7 @@ static void update_status(muse_mode_t mode, float now)
+@@ -4776,6 +4905,7 @@ static void update_status(muse_mode_t mode, float now)
              shown = live_caption_tail(shown, &s_answers[answer], lv_obj_get_style_text_font(lbl, 0));
          }
          lv_label_set_text(lbl, shown);
@@ -6452,7 +6933,7 @@ index 5f5b15d0..4239e30c 100644
          if (answer == ANSWER_READ) {
              const answer_layout_t *l = &s_answers[answer];
              lv_point_t size;
-@@ -4798,12 +4866,12 @@ static void update_status(muse_mode_t mode, float now)
+@@ -4798,12 +4928,12 @@ static void update_status(muse_mode_t mode, float now)
              move_muse(s_canvas_px, s_muse_up ? LONG_MUSE_TOP + s_canvas_px / 2 - s_h / 2 : s_big_y);
          }
          /* The home shows captions in its state line (muse_home.c). */
@@ -6467,7 +6948,7 @@ index 5f5b15d0..4239e30c 100644
  #endif
      }
  #if CONFIG_MUSE_SMALL_FULL_REPLY
-@@ -5213,6 +5281,9 @@ static void frame_tick_body(void)
+@@ -5213,6 +5343,9 @@ static void frame_tick_body(void)
          .happy = muse_state_happiness(),
          .working = muse_voice_call_view() == MUSE_VOICE_VIEW_WORKING ? 1.0f : 0,
      };
@@ -6477,7 +6958,7 @@ index 5f5b15d0..4239e30c 100644
      bool render_builtin = true;
  #if MUSE_RING_BACKDROP
      bool behind = false;
-@@ -5325,6 +5396,12 @@ static void frame_tick_body(void)
+@@ -5325,6 +5458,17 @@ static void frame_tick_body(void)
          /* Swap only these two siblings. Controls stay above both. */
          lv_obj_swap(s_ring, s_canvas);
      }
@@ -6485,6 +6966,11 @@ index 5f5b15d0..4239e30c 100644
 +#if CONFIG_MUSE_AVATAR_LEAN
 +    if (s_cells_valid && (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < LEAN_FREE_MIN ||
 +                          heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < LEAN_BLOCK_MIN)) {
++        render_builtin = false;
++    }
++#endif
++#if CONFIG_MUSE_AVATAR_FLASH
++    if (render_builtin && draw_flash_avatar(&pose)) {
 +        render_builtin = false;
 +    }
  #endif
@@ -6698,10 +7184,10 @@ index 00000000..8860b24e
 +- Commands work only while it's connected.
 diff --git a/esp32/devices/lilygo-t8-c3.md b/esp32/devices/lilygo-t8-c3.md
 new file mode 100644
-index 00000000..fc387144
+index 00000000..be889c10
 --- /dev/null
 +++ b/esp32/devices/lilygo-t8-c3.md
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,234 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -6809,11 +7295,17 @@ index 00000000..fc387144
 +## O avatar do dono
 +
 +Um personagem próprio é um arquivo de dados na partição `avatar`, tocado no lugar do
-+original (`CONFIG_MUSE_AVATAR_FLASH`, `components/muse/muse_flash_avatar.h`). Não gasta
-+RAM: os quadros são lidos da flash e abertos por cima da grade de 64 x 64 que o desenhista
-+já tem. O formato guarda até 32 cores, nove estados com até quatro clipes cada, e poses que
-+seguem a boca ou o volume do microfone. O arquivo é conferido inteiro, quadro a quadro,
-+antes de valer, e a marca que o torna válido é a última coisa gravada.
++original (`CONFIG_MUSE_AVATAR_FLASH`, `components/muse/muse_flash_avatar.h`). Ele tem
++120 x 120 quadradinhos de 2 pontos e ocupa a tela inteira; o original continua com 64 x 64
++em 192 pontos. O formato guarda até 32 paletas de 32 cores, nove estados com até quatro
++clipes cada, e remendos pequenos por cima de um desenho: é assim que os olhos fecham e a
++boca segue a fala sem gastar um desenho inteiro. Cada desenho é a diferença para o anterior,
++em um código aritmético. O arquivo é conferido inteiro antes de valer, e a marca que o torna
++válido é a última coisa gravada.
++
++A flash fica com os desenhos comprimidos, e a RAM com um só: são 17 KB, pedidos quando o
++primeiro personagem próprio aparece. O formato 1, das versões 1.6, não é mais lido: a placa
++mostra o original até receber o avatar de novo.
 +
 +Ele chega pelo cabo, por comandos do console (`main/cardis_avatar.c`):
 +
@@ -6824,6 +7316,9 @@ index 00000000..fc387144
 +| `>avatar.begin=BYTES`, `>avatar.data=POSIÇÃO,BASE64`, `>avatar.commit=CRC32` | grava um avatar |
 +| `>avatar.clear` | volta ao original |
 +
++Cada linha de dados sai em uma escrita só, para uma linha do registro não cair no meio dela.
++Se ainda assim cair, o CRC32 da resposta acusa e a página pede o pedaço de novo.
++
 +A página que captura, converte e envia fica no repositório de publicação, em `docs/`.
 +Quem prefere desenhar em código continua podendo: `components/muse/avatar/muse_pixel.c`.
 +
@@ -6832,7 +7327,7 @@ index 00000000..fc387144
 +| | LL-CARDIS-M | T8-C3 |
 +| --- | --- | --- |
 +| Avatar | original, desenhado para você, pixel art ou Meu Muse | original, ou o seu enviado pelo cabo, com todos os estados animados |
-+| Quadros por segundo | 25 | 12 |
++| Quadros por segundo | 25 | até 16; o seu avatar tem 8 desenhos por segundo |
 +| Texto no painel | até 1024 bytes | até 512 |
 +| Imagens no lugar do avatar | sim | não: um quadro inteiro não cabe na memória |
 +| Alto-falante e fita de LED | opcionais | não: faltam pinos e um segundo I2S |
@@ -6855,6 +7350,8 @@ index 00000000..fc387144
 +  das outras placas.
 +- Só os quadradinhos que mudaram vão para a tela, achados por um resumo de 1 KB no
 +  lugar de uma cópia de 8 KB.
++- O avatar do dono usa 17 KB a mais, só em quem tem um. No emulador sobram 115 KB com ele
++  na tela.
 +- Quando a conversa aperta a memória (menos de 20 KB livres), o avatar espera
 +  parado e volta sozinho.
 +- O driver da flash é o da ROM do chip (`SPI_FLASH_ROM_IMPL`), o que devolve 9 KB.
@@ -6909,7 +7406,8 @@ index 00000000..fc387144
 +| 6 | Uma pergunta longa pelo app, e olhe o avatar | a resposta aparece em páginas, sem reiniciar |
 +| 7 | Com o microfone: segure o botão e fale 10 segundos | "Ouvindo", depois a resposta em texto |
 +| 8 | A página do avatar: conectar, capturar, enviar | o seu avatar no display 1, e ele continua lá depois de desligar |
-+| 9 | Um release seu, e `>update.check` | reinicia, avisa, instala, abre e diz "Atualizado", com o seu avatar |
++| 9 | Um toque no botão, e depois um toque por item | o menu inteiro dentro do círculo, com o valor embaixo de cada nome |
++| 10 | Um release seu, e `>update.check` | reinicia, avisa, instala, abre e diz "Atualizado", com o seu avatar |
 +
 +O item 5 é o que mais importa: é a única medida que o emulador não dá, porque ele não
 +tem Wi-Fi nem Bluetooth. Se vier menos que isso, mande a resposta de `>panel?`.
@@ -7865,10 +8363,10 @@ index 5afe283f..883b52ec 100644
                  bool connected = false;
 diff --git a/esp32/main/cardis_avatar.c b/esp32/main/cardis_avatar.c
 new file mode 100644
-index 00000000..ec1feb2a
+index 00000000..3af448de
 --- /dev/null
 +++ b/esp32/main/cardis_avatar.c
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,196 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -7887,9 +8385,11 @@ index 00000000..ec1feb2a
 +/* The avatar page's console commands (cardis_avatar.h). */
 +#include "boards/ll_cardis_m/cardis_avatar.h"
 +
++#include <fcntl.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <unistd.h>
 +
 +#include "esp_app_desc.h"
 +#include "esp_heap_caps.h"
@@ -7909,6 +8409,7 @@ index 00000000..ec1feb2a
 +#define GET_MAX 8192            /* avatar_request.c's bound */
 +#define FILE_MAX (8u << 20)
 +#define LINE_BYTES 192          /* of a file, in one line of base64 */
++#define DATA "@avatar.data "
 +/* What a file's piece leaves free for the conversation it comes through. */
 +#define SPARE (12 * 1024)
 +
@@ -7951,10 +8452,23 @@ index 00000000..ec1feb2a
 +    for (int i = 0; s.name[i]; i++) {
 +        snprintf(name + 2 * i, 3, "%02x", (uint8_t)s.name[i]);
 +    }
-+    printf("@avatar {\"format\":1,\"version\":\"%s\",\"online\":%s,\"room\":%u,\"size\":%u,\"crc\":%u,\"frames\":%u,\"name\":\"%s\"}\n",
++    printf("@avatar {\"format\":2,\"version\":\"%s\",\"online\":%s,\"room\":%u,\"size\":%u,\"crc\":%u,\"pictures\":%u,\"name\":\"%s\"}\n",
 +           esp_app_get_description()->version, noise_ctrl_is_connected() ? "true" : "false", (unsigned)s.room,
-+           (unsigned)s.size, (unsigned)s.crc, s.frames, name);
++           (unsigned)s.size, (unsigned)s.crc, s.pictures, name);
 +    fflush(stdout);
++}
++
++/* A whole line in one write: stdio's comes in pieces, with other tasks' log lines between them. */
++static void put_line(const char *text, size_t n)
++{
++    static int s_console = -1;
++    if (s_console < 0) {
++        s_console = open("/dev/console", O_WRONLY);
++    }
++    if (s_console < 0 || write(s_console, text, n) < 0) {
++        fwrite(text, 1, n, stdout);
++        fflush(stdout);
++    }
 +}
 +
 +/* FROM,MOST,PATH. The page reads the reply's JSON and pictures itself: they only pass through here. */
@@ -7995,13 +8509,15 @@ index 00000000..ec1feb2a
 +    }
 +    printf("@avatar {\"get\":true,\"status\":%d,\"from\":%lu,\"asked\":%u,\"size\":%u,\"crc\":%u}\n", r->status, from,
 +           (unsigned)cap, (unsigned)r->len, (unsigned)esp_rom_crc32_le(0, r->body, r->len));
-+    char text[LINE_BYTES / 3 * 4 + 1];
++    fflush(stdout);
++    char text[sizeof(DATA) + LINE_BYTES / 3 * 4 + 1] = DATA;
 +    for (size_t at = 0; at < r->len; at += LINE_BYTES) {
 +        size_t n = r->len - at < LINE_BYTES ? r->len - at : LINE_BYTES, made;
-+        if (mbedtls_base64_encode((unsigned char *)text, sizeof(text), &made, r->body + at, n)) {
++        if (mbedtls_base64_encode((unsigned char *)text + sizeof(DATA) - 1, sizeof(text) - sizeof(DATA), &made, r->body + at, n)) {
 +            break;
 +        }
-+        printf("@avatar.data %s\n", text);
++        text[sizeof(DATA) - 1 + made] = '\n';
++        put_line(text, sizeof(DATA) + made);
 +    }
 +    printf("@avatar.end\n");
 +    fflush(stdout);
@@ -8929,7 +9445,7 @@ index 00000000..577664fa
 +}
 diff --git a/esp32/main/cardis_wifi.c b/esp32/main/cardis_wifi.c
 new file mode 100644
-index 00000000..d6b091a0
+index 00000000..fea1f564
 --- /dev/null
 +++ b/esp32/main/cardis_wifi.c
 @@ -0,0 +1,40 @@
@@ -8969,7 +9485,7 @@ index 00000000..d6b091a0
 +    if (!power) {
 +        return;
 +    }
-+    ESP_LOGI("cardis", "Wi-Fi sends with %d.%02d dBm at most", power / 4, power % 4 * 25);
++    ESP_LOGI("link.cardis", "Wi-Fi sends with %d.%02d dBm at most", power / 4, power % 4 * 25);
 +    esp_wifi_set_max_tx_power((int8_t)power);
 +    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, started, NULL);
 +}
@@ -11078,10 +11594,10 @@ index 00000000..8690583a
 +    unittest.main()
 diff --git a/esp32/tests/test_muse_flash_avatar.py b/esp32/tests/test_muse_flash_avatar.py
 new file mode 100644
-index 00000000..0d0feba8
+index 00000000..73bf401e
 --- /dev/null
 +++ b/esp32/tests/test_muse_flash_avatar.py
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,359 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -11095,8 +11611,8 @@ index 00000000..0d0feba8
 +# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 +# See the License for the specific language governing permissions and
 +# limitations under the License.
-+"""A personal character in flash (components/muse/muse_flash_avatar.c): every operation of its frames, what a damaged
-+pack is refused for, and which frame each state shows when."""
++"""A personal character in flash (components/muse/muse_flash_avatar.c): every question of its code, pictures and patches
++from any one to any other, what a damaged pack is refused for, and what each state shows when."""
 +
 +import random
 +import shutil
@@ -11111,31 +11627,58 @@ index 00000000..0d0feba8
 +CC = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
 +STATES = ("idle", "listening", "thinking", "working", "speaking", "happy", "boot", "error", "off")
 +LOOP, HOLD, MOUTH, LEVEL = range(4)
++SIDE, CELLS = 120, 120 * 120
++SAME, WEST, NORTH, ALONE, PATCH, COLOR, ODDS = 0, 128, 160, 192, 384, 576, 1600
 +
 +HARNESS = r"""
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include "muse_flash_avatar.c"
 +
-+static uint8_t file[1 << 17], work[1 << 17], cells[CELLS];
++static uint8_t file[1 << 18], work[1 << 18];
++static grid_t grid;
++
++static void fresh(void)
++{
++    memset(&grid, 0, sizeof(grid));
++    grid.picture = -1;
++}
++
++static void show_any(const pack_t *p, unsigned clip, unsigned step, unsigned look)
++{
++    const fa_clip_t *k = &p->clips[clip];
++    show(p, k, &p->steps[k->first + step], look, &grid);
++}
 +
 +int main(int argc, char **argv)
 +{
 +    FILE *f = fopen(argv[2], "rb");
 +    size_t n = fread(file, 1, sizeof(file), f);
 +    fclose(f);
-+    const char *wrong = fa_check(file, n, cells);
++    const char *wrong = fa_check(file, n);
++    pack_t p = pack_at(file, n);
++    fresh();
 +    if (*argv[1] == 'c') {              /* check */
 +        puts(wrong ? wrong : "ok");
-+    } else if (*argv[1] == 'd') {       /* each frame, shown after nothing */
-+        pack_t p = pack_at(file, n);
-+        for (int i = 0; !wrong && i < p.head->frames; i++) {
-+            if (show(&p, i, -1, cells)) fwrite(cells, 1, CELLS, stdout);
++    } else if (*argv[1] == 's') {       /* show: CLIP STEP LOOK... on the standard input, each after the one before */
++        unsigned clip, step, look;
++        while (!wrong && scanf("%u %u %u", &clip, &step, &look) == 3) {
++            uint8_t before[CELLS];
++            memcpy(before, grid.cells, CELLS);
++            show_any(&p, clip, step, look);
++            /* Whatever changed is in the rectangles the screen redraws. */
++            for (int i = 0; i < CELLS; i++) {
++                int b = i / FA_SIDE / BAND_ROWS, x = i % FA_SIDE;
++                if (before[i] != grid.cells[i] && (x < grid.first[b] || x > grid.last[b])) abort();
++            }
++            memset(grid.first, 1, sizeof(grid.first));
++            memset(grid.last, 0, sizeof(grid.last));
++            fwrite(grid.cells, 1, CELLS, stdout);
 +        }
 +    } else if (*argv[1] == 'f') {       /* damage: whatever passes has to play whole */
 +        unsigned passed = 0;
 +        srand(1);
-+        for (int k = 0; k < 20000; k++) {
++        for (int k = 0; k < 6000; k++) {
 +            memcpy(work, file, n);
 +            size_t size = rand() % 8 ? n : (size_t)rand() % n;
 +            for (int m = 1 + rand() % 4; m; m--) work[(rand() % 3 ? (size_t)rand() % 400 : (size_t)rand()) % n] = (uint8_t)rand();
@@ -11143,26 +11686,30 @@ index 00000000..0d0feba8
 +            /* A copy of just that size, so a read past its end is seen. */
 +            uint8_t *exact = malloc(size ? size : 1);
 +            memcpy(exact, work, size);
-+            if (!fa_check(exact, size, cells)) {
-+                pack_t p = pack_at(exact, size);
++            if (!fa_check(exact, size)) {
++                pack_t q = pack_at(exact, size);
 +                passed++;
-+                for (int i = 0; i < 20; i++) {
-+                    int to = rand() % p.head->frames, from = rand() % p.head->frames;
-+                    if (!show(&p, from, -1, cells) || !show(&p, to, from, cells)) abort();
++                fresh();
++                for (int i = 0; i < 6; i++) {
++                    unsigned clip = (unsigned)rand() % q.head->clips;
++                    show_any(&q, clip, (unsigned)rand() % q.clips[clip].steps, (unsigned)rand() % q.clips[clip].looks);
++                    if (grid.picture >= q.head->pictures) abort();
 +                }
 +            }
 +            free(exact);
 +        }
 +        printf("%u\n", passed);
 +    } else {                            /* play: MODE WORKING HAPPY LEVEL MS... on the standard input */
-+        pack_t p = pack_at(file, n);
 +        int mode, working, happy, level, ms, start = 0, last = -1;
 +        while (scanf("%d %d %d %d %d", &mode, &working, &happy, &level, &ms) == 5) {
 +            if (mode != last) start = ms;
 +            last = mode;
 +            muse_pose_t pose = { .mode = (muse_mode_t)mode, .t = 1 + ms / 1000.0f, .mode_t = (ms - start) / 1000.0f,
 +                                 .working = working, .happy = happy / 100.0f, .level = level / 100.0f };
-+            printf("%d ", frame_for(&p, &pose));
++            const fa_clip_t *clip;
++            unsigned look;
++            const fa_step_t *step = step_for(&p, &pose, &clip, &look);
++            printf("%d.%d.%u ", (int)(clip - p.clips), (int)(step - p.steps) - clip->first, look);
 +        }
 +    }
 +    return 0;
@@ -11170,71 +11717,131 @@ index 00000000..0d0feba8
 +"""
 +
 +
-+def packed(cells: bytes, bits: int) -> bytes:
-+    value = sum(c << i * bits for i, c in enumerate(cells))
-+    return value.to_bytes((len(cells) * bits + 7) // 8, "little")
++class Code:
++    """The arithmetic code, as the pack's maker writes it."""
++
++    def __init__(self, odds: bytes):
++        self.odds, self.low, self.high, self.out = odds, 0, 0xFFFFFFFF, bytearray()
++
++    def say(self, yes: bool, question: int) -> bool:
++        middle = self.low + ((self.high - self.low) >> 8) * self.odds[question]
++        if yes:
++            self.high = middle
++        else:
++            self.low = middle + 1
++        while not (self.low ^ self.high) >> 24:
++            self.out.append(self.high >> 24)
++            self.low, self.high = self.low << 8 & 0xFFFFFFFF, self.high << 8 & 0xFFFFFFFF | 0xFF
++        return yes
++
++    def color(self, c: int, north: int) -> None:
++        bits = 1
++        for shift in range(4, -1, -1):
++            bits = bits * 2 + self.say(bool(c >> shift & 1), COLOR + north * 32 + bits)
++
++    def done(self) -> bytes:
++        for size in range(1, 5):            # the fewest bytes that whatever follows them can't change
++            rest = (1 << 32 - 8 * size) - 1
++            value = self.low + rest & ~rest
++            if value + rest <= self.high:
++                break
++        return bytes(self.out) + value.to_bytes(4, "big")[:size]
 +
 +
-+def encoded(cells: bytes, base: bytes | None, bits: int, rng: random.Random) -> bytes:
-+    """Any mix of the operations that fits, so all of them are read, at every length."""
-+    out, at = bytearray(), 0
-+    while at < 4096:
-+        room = min(64, 4096 - at)
-+        same = next((n for n in range(room) if cells[at + n] != (base[at + n] if base else 0)), room)
-+        run = next((n for n in range(room) if cells[at + n] != cells[at]), room)
-+        above = next((n for n in range(room) if cells[at + n] != cells[at + n - 64]), room) if at >= 64 else 0
-+        op, most = rng.choice([c for c in ((0, same), (1, run), (2, above), (3, room)) if c[1]])
-+        n = rng.randint(1, most)
-+        out.append(op << 6 | n - 1)
-+        if op == 1:
-+            out.append(cells[at])
-+        elif op == 3:
-+            out += packed(cells[at:at + n], bits)
-+        at += n
-+    return bytes(out)
++def around(cells: bytes, w: int, x: int, y: int) -> tuple[int, int, int, int, int]:
++    at = y * w + x
++    return (cells[at - 1] if x else 0, cells[at - w] if y else 0, cells[at - w - 1] if x and y else 0,
++            cells[at - w + 1] if y and x + 1 < w else 0, cells[at - 2] if x > 1 else 0)
 +
 +
-+def pack(clips, play, colors=20, seed=1) -> bytes:
-+    """clips: (kind, looks, [ms of each moment], [(cells, back) of each frame])."""
-+    rng, bits = random.Random(seed), 4 if colors <= 16 else 5
-+    pictures = [frame for clip in clips for frame in clip[3]]
-+    datas = [encoded(cells, pictures[i - back][0] if back else None, bits, rng) for i, (cells, back) in enumerate(pictures)]
-+    head = 156 + 8 * len(clips) + 8 * len(pictures)
-+    body = struct.pack("<BBBBHH32s", 64, 64, colors, len(clips), len(pictures), 0, "Zé".encode())
-+    body += struct.pack("<32H", *(i * 2000 for i in range(32)))
++def alone(cells: bytes, w: int, odds: bytes, kind: int) -> bytes:
++    code = Code(odds)
++    for at, c in enumerate(cells):
++        west, n, nw, ne, west2 = around(cells, w, at % w, at // w)
++        o = kind + ((west == nw) | (n == nw) << 1 | (n == ne) << 2 | (west == n) << 3 | (west2 == west) << 4 | (west == 0) << 5)
++        if code.say(c == west, o) or n != west and code.say(c == n, o + 64) or \
++                ne not in (west, n) and code.say(c == ne, o + 128):
++            continue
++        code.color(c, n)
++    return code.done()
++
++
++def after(cells: bytes, old: bytes, odds: bytes) -> bytes:
++    code = Code(odds)
++    for at, c in enumerate(cells):
++        x, y = at % SIDE, at // SIDE
++        west, n, nw, ne, _ = around(cells, SIDE, x, y)
++        west0, n0, nw0, ne0, _ = around(old, SIDE, x, y)
++        o = old[at]
++        k = (west == west0) | (n == n0) << 1 | (ne == ne0) << 2 | (nw == nw0) << 3 | (o == west0) << 4 | (o == n0) << 5
++        k |= (x + 1 < SIDE and old[at + 1] == o) << 6
++        if code.say(c == o, SAME + k):
++            continue
++        k = (west == o) | (n == o) << 1 | (west == n) << 2 | (n == ne) << 3 | (west == nw) << 4
++        if west != o and code.say(c == west, WEST + k) or n not in (o, west) and code.say(c == n, NORTH + k):
++            continue
++        code.color(c, n)
++    return code.done()
++
++
++def pack(pictures, patches, steps, clips, play, seed=1) -> bytes:
++    """pictures: (cells, builds on the one before). patches: (cells, x, y, w, h). steps: (picture, ms, patch, fixed).
++    clips: (first, steps, kind, looks, palette)."""
++    rng = random.Random(seed)
++    odds = bytes(rng.choice((1, 20, 128, 200, 255, rng.randrange(256))) for _ in range(ODDS))
++    datas = [after(cells, pictures[i - 1][0], odds) if builds else alone(cells, SIDE, odds, ALONE)
++             for i, (cells, builds) in enumerate(pictures)]
++    drawn = [alone(cells, w, odds, PATCH) if cells else b"" for cells, _, _, w, _ in patches]
++    palettes = 1 + max(c[4] for c in clips)
++    at = 96 + 64 * palettes + 8 * (len(clips) + len(steps) + len(patches)) + 4 * len(pictures) + ODDS
++    body = struct.pack("<BBBBHHHH32s", SIDE, palettes, len(clips), 0, len(steps), len(patches), len(pictures), 0, "Zé".encode())
 +    for state in STATES:
 +        body += bytes((list(play.get(state, ())) + [255] * 4)[:4])
-+    first, times = 0, []
-+    for kind, looks, ms, frames in clips:
-+        body += struct.pack("<HHBBH", first, len(frames), kind, looks, 0)
-+        first += len(frames)
-+        times += [ms[i // looks] for i in range(len(frames))]
-+    at = head
-+    for data, ms, (_, back) in zip(datas, times, pictures):
-+        body += struct.pack("<IHBB", at, ms, back, 0)
++    body += struct.pack(f"<{32 * palettes}H", *(i * 777 & 0xFFFF for i in range(32 * palettes)))
++    body += b"".join(struct.pack("<HHBBBB", *c, 0) for c in clips)
++    body += b"".join(struct.pack("<HHHBB", *s, 0) for s in steps)
++    starts = []
++    for data in datas + drawn:
++        starts.append(at)
 +        at += len(data)
-+    body += b"".join(datas)
-+    return b"MUSEAV1\0" + struct.pack("<II", len(body) + 16, zlib.crc32(body)) + body
++    for (_, x, y, w, h), start in zip(patches, starts[len(datas):]):
++        body += struct.pack("<IBBBB", start, x, y, w, h)
++    for (_, builds), start in zip(pictures, starts):
++        body += struct.pack("<I", start | (0 if builds else 1 << 31))
++    body += odds + b"".join(datas + drawn)
++    return b"MUSEAV2\0" + struct.pack("<II", len(body) + 16, zlib.crc32(body)) + body
 +
 +
-+def picture(rng: random.Random, colors: int) -> bytes:
++def picture(rng: random.Random, w: int = SIDE, h: int = SIDE, clear: float = 0.0) -> bytes:
 +    """Blocks of colour with some noise: long runs, rows like the one above, and neither."""
 +    rows = []
-+    for _ in range(64):
++    for _ in range(h):
 +        if rows and rng.random() < 0.4:
 +            rows.append(rows[-1])
 +        else:
 +            row = bytearray()
-+            while len(row) < 64:
-+                row += bytes([rng.randrange(colors)]) * rng.choice((1, 1, 2, 9, 30))
-+            rows.append(bytes(row[:64]))
++            while len(row) < w:
++                row += bytes([0 if rng.random() < clear else rng.randrange(32)]) * rng.choice((1, 1, 2, 9, 30))
++            rows.append(bytes(row[:w]))
 +    return b"".join(rows)
 +
 +
-+def changed(rng: random.Random, cells: bytes, colors: int) -> bytes:
++def changed(rng: random.Random, cells: bytes) -> bytes:
 +    out = bytearray(cells)
 +    for _ in range(rng.randrange(1, 300)):
-+        out[rng.randrange(4096)] = rng.randrange(colors)
++        out[rng.randrange(CELLS)] = rng.randrange(32)
++    y = rng.randrange(SIDE - 10)            # and a block moves
++    for row in range(y, y + 10):
++        out[row * SIDE + 41:row * SIDE + 80] = cells[row * SIDE + 40:row * SIDE + 79]
++    return bytes(out)
++
++
++def drawn_over(cells: bytes, *over) -> bytes:
++    out = bytearray(cells)
++    for patch, x, y, w, h in over:
++        for at, c in enumerate(patch):
++            if c:
++                out[(y + at // w) * SIDE + x + at % w] = c
 +    return bytes(out)
 +
 +
@@ -11247,7 +11854,7 @@ index 00000000..0d0feba8
 +        source = Path(cls.dir.name) / "harness.c"
 +        source.write_text(HARNESS)
 +        cls.exe = Path(cls.dir.name) / "harness"
-+        subprocess.run([CC, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-g",
++        subprocess.run([CC, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-g", "-O1",
 +                        "-fsanitize=address,undefined", "-fno-sanitize-recover=all", f"-I{MUSE}", str(source), "-o",
 +                        str(cls.exe), "-lm"], check=True)
 +
@@ -11256,72 +11863,96 @@ index 00000000..0d0feba8
 +        path.write_bytes(data)
 +        return subprocess.run([str(self.exe), what, str(path)], check=True, input=stdin.encode(), capture_output=True).stdout
 +
-+    def sample(self, colors: int, seed: int = 1):
++    @staticmethod
++    def sample(seed: int = 1):
 +        rng = random.Random(seed)
-+        frames = [(picture(rng, colors), 0)]
-+        for i in range(1, 12):
-+            back = rng.choice((0, 1, 1, 1, min(i, 3)))
-+            frames.append((changed(rng, frames[i - back][0], colors) if back else picture(rng, colors), back))
-+        looks = [(picture(rng, colors), 0)]
-+        looks += [(changed(rng, looks[0][0], colors), i) for i in (1, 2, 3)]
-+        return [(LOOP, 1, [100] * 12, frames), (MOUTH, 4, [80], looks)], frames + looks
++        pictures = [(picture(rng), False)]
++        for i in range(1, 9):
++            pictures.append((picture(rng), False) if i == 5 else (changed(rng, pictures[-1][0]), True))
++        patches = [(b"", 0, 0, 0, 0)]
++        for _ in range(7):
++            w, h = rng.randrange(1, 30), rng.randrange(1, 20)
++            patches.append((picture(rng, w, h, 0.5), rng.choice((0, SIDE - w, rng.randrange(SIDE - w))), rng.randrange(SIDE - h + 1), w, h))
++        whole = picture(rng, SIDE, 4, 0.3)
++        patches.append((whole, 0, 60, SIDE, 4))
++        steps = [(i, 100, 0, 0) for i in range(9)] + [(3, 80, 1, 2), (4, 80, 2, 1), (8, 80, 5, 1)]
++        clips = [(0, 9, LOOP, 1, 0), (9, 3, MOUTH, 3, 1), (2, 1, HOLD, 1, 0)]
++        return pictures, patches, steps, clips, {"idle": [0], "speaking": [1], "boot": [2]}
 +
-+    def test_frames(self):
-+        for colors in (2, 16, 17, 32):
-+            for seed in range(4):
-+                clips, frames = self.sample(colors, seed)
-+                data = pack(clips, {"idle": [0], "speaking": [1]}, colors, seed)
-+                self.assertEqual(self.run_on("check", data), b"ok\n")
-+                self.assertEqual(self.run_on("decode", data), b"".join(cells for cells, _ in frames))
++    def test_pictures_and_patches(self):
++        for seed in range(6):
++            parts = self.sample(seed)
++            pictures, patches, steps, clips, _ = parts
++            data = pack(*parts, seed)
++            self.assertEqual(self.run_on("check", data), b"ok\n")
++            rng, asked, wanted = random.Random(seed), [], []
++            for clip, (first, count, _, looks, _) in enumerate(clips):
++                asked += [(clip, step, look) for step in range(count) for look in range(looks)]
++            asked += [rng.choice(asked) for _ in range(60)]
++            for clip, step, look in asked:
++                shown, _, patch, fixed = steps[clips[clip][0] + step]
++                over = patches[patch:patch + fixed] + ([patches[patch + fixed + look]] if clips[clip][3] > 1 else [])
++                wanted.append(drawn_over(pictures[shown][0], *over))
++            got = self.run_on("show", data, "\n".join("%d %d %d" % a for a in asked))
++            self.assertEqual([got[i:i + CELLS] for i in range(0, len(got), CELLS)], wanted)
 +
 +    def test_refused(self):
-+        clips, _ = self.sample(20)
-+        good = pack(clips, {"idle": [0], "speaking": [1]})
-+        first = 156 + 8 * 2
-+        for at, value, why in (
-+            (8, len(good) + 1, b"bad header"), (16, 32, b"bad header"), (18, 33, b"bad header"), (19, 0, b"bad header"),
-+            (120, 255, b"no idle clip"), (120, 2, b"bad state list"), (121, 7, b"bad state list"),
-+            (160, 9, b"bad clip"), (161, 0, b"bad clip"), (161, 2, b"bad clip"),
-+            (first + 4, 0, b"bad frame"), (first + 6, 1, b"bad frame"), (first + 1, 0xFF, b"bad frame"),
++        parts = self.sample()
++        good = pack(*parts)
++        clips, steps = 96 + 128, 96 + 128 + 24
++        patches = steps + 8 * 12
++        pictures = patches + 8 * 9
++        for at, value, size, why in (
++            (8, len(good) + 1, 4, b"bad header"), (16, 64, 1, b"bad header"), (17, 0, 1, b"bad header"), (18, 33, 1, b"bad header"),
++            (20, 2000, 2, b"bad header"), (24, 0, 2, b"bad header"), (24, 60000, 2, b"bad header"),
++            (60, 255, 1, b"no idle clip"), (60, 3, 1, b"bad state list"), (61, 7, 1, b"bad state list"),
++            (clips + 2, 200, 1, b"bad clip"), (clips + 4, 9, 1, b"bad clip"), (clips + 5, 0, 1, b"bad clip"),
++            (clips + 5, 2, 1, b"bad clip"), (clips + 6, 2, 1, b"bad clip"),
++            (steps, 9, 1, b"bad step"), (steps + 2, 5, 1, b"bad step"), (steps + 8 * 9 + 6, 4, 1, b"bad step"),
++            (steps + 8 * 9 + 4, 8, 1, b"bad step"),
++            (patches + 8 + 4, 119, 1, b"bad patch"), (patches + 8, 3, 4, b"bad patch"), (patches + 8, len(good), 4, b"bad patch"),
++            (pictures, 5000, 4, b"bad picture"), (pictures + 4, 90, 4, b"bad picture"),
 +        ):
 +            data = bytearray(good)
-+            size = 4 if at == 8 else 1
 +            data[at:at + size] = value.to_bytes(size, "little")
 +            self.assertEqual(self.run_on("check", bytes(data)).strip(), why, (at, value))
-+        self.assertEqual(self.run_on("check", good[:100]).strip(), b"too short")
++        self.assertEqual(self.run_on("check", good[:90]).strip(), b"too short")
++
++    def test_covers_too_much(self):
++        solid = bytes([5]) * (60 * 35)
++        parts = ([(bytes(CELLS), False)], [(solid, 0, 0, 60, 35)], [(0, 100, 0, 1)], [(0, 1, LOOP, 1, 0)], {"idle": [0]})
++        self.assertEqual(self.run_on("check", pack(*parts)).strip(), b"too much covered")
 +
 +    def test_damage(self):
-+        clips, _ = self.sample(20)
-+        self.assertGreater(int(self.run_on("fuzz", pack(clips, {"idle": [0], "speaking": [1]}))), 100)
++        self.assertGreater(int(self.run_on("fuzz", pack(*self.sample()))), 100)
 +
 +    def test_play(self):
-+        rng, solid = random.Random(2), lambda: (picture(rng, 20), 0)
-+        clips = [
-+            (LOOP, 1, [100, 200, 100], [solid() for _ in range(3)]),    # 0 to 2: idle
-+            (LOOP, 1, [100, 100], [solid() for _ in range(2)]),         # 3, 4: working
-+            (LOOP, 1, [100, 100], [solid() for _ in range(2)]),         # 5, 6: working's other clip
-+            (HOLD, 1, [100, 100, 100], [solid() for _ in range(3)]),    # 7 to 9: boot
-+            (LEVEL, 3, [100, 100], [solid() for _ in range(6)]),        # 10 to 15: listening
-+        ]
-+        data = pack(clips, {"idle": [0], "working": [1, 2], "boot": [3], "listening": [4]})
++        rng = random.Random(2)
++        times = [100, 200, 100,  100, 100,  100, 100,  100, 100, 100,  100, 100]
++        steps = [(0, ms, 0, 0) for ms in times]
++        clips = [(0, 3, LOOP, 1, 0), (3, 2, LOOP, 1, 0), (5, 2, LOOP, 1, 0), (7, 3, HOLD, 1, 0), (10, 2, LEVEL, 3, 0)]
++        data = pack([(picture(rng), False)], [(b"", 0, 0, 0, 0)] * 3, steps, clips,
++                    {"idle": [0], "working": [1, 2], "boot": [3], "listening": [4]})
 +        boot, idle, listening, thinking, error = 0, 1, 2, 3, 5
 +
-+        def play(*moments) -> list[int]:
++        def play(*moments) -> list[str]:
 +            text = "\n".join("%d %d %d %d %d" % m for m in moments)
-+            return [int(n) for n in self.run_on("play", data, text).split()]
++            return self.run_on("play", data, text).decode().split()
 +
-+        # Once, then its last frame; idle from its start; round again.
++        # Once, then its last step; idle from its start; round again.
 +        self.assertEqual(play((boot, 0, 0, 0, 0), (boot, 0, 0, 0, 150), (boot, 0, 0, 0, 900), (idle, 0, 0, 0, 1000),
-+                              (idle, 0, 0, 0, 1150), (idle, 0, 0, 0, 1350), (idle, 0, 0, 0, 1450)), [7, 8, 9, 0, 1, 2, 0])
++                              (idle, 0, 0, 0, 1150), (idle, 0, 0, 0, 1350), (idle, 0, 0, 0, 1450)),
++                         ["3.0.0", "3.1.0", "3.2.0", "0.0.0", "0.1.0", "0.2.0", "0.0.0"])
 +        # Clips of one state take turns.
 +        self.assertEqual(play((thinking, 1, 0, 0, 0), (thinking, 1, 0, 0, 150), (thinking, 1, 0, 0, 250),
-+                              (thinking, 1, 0, 0, 350), (thinking, 1, 0, 0, 450)), [3, 4, 5, 6, 3])
-+        # How loud the microphone hears picks among a moment's looks.
-+        self.assertEqual(play((listening, 0, 0, 0, 0), (listening, 0, 0, 30, 50), (listening, 0, 0, 100, 120)), [10, 11, 15])
++                              (thinking, 1, 0, 0, 350), (thinking, 1, 0, 0, 450)), ["1.0.0", "1.1.0", "2.0.0", "2.1.0", "1.0.0"])
++        # How loud the microphone hears picks among a step's looks.
++        self.assertEqual(play((listening, 0, 0, 0, 0), (listening, 0, 0, 30, 50), (listening, 0, 0, 100, 120)),
++                         ["4.0.0", "4.0.1", "4.1.2"])
 +        # No clip: thinking borrows working's, the others idle's. Petted, too, while there's no happy one.
-+        self.assertEqual(play((thinking, 0, 0, 0, 0), (error, 0, 0, 0, 100), (idle, 0, 90, 0, 250)), [3, 0, 1])
++        self.assertEqual(play((thinking, 0, 0, 0, 0), (error, 0, 0, 0, 100), (idle, 0, 90, 0, 250)), ["1.0.0", "0.0.0", "0.1.0"])
 +        # After a long pause it starts its round again and doesn't race through the past.
-+        self.assertEqual(play((idle, 0, 0, 0, 0), (idle, 0, 0, 0, 60_000)), [0, 0])
++        self.assertEqual(play((idle, 0, 0, 0, 0), (idle, 0, 0, 0, 60_000)), ["0.0.0", "0.0.0"])
 +
 +
 +if __name__ == "__main__":
@@ -12776,10 +13407,10 @@ index 00000000..3609ef58
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
 new file mode 100644
-index 00000000..8cfa960e
+index 00000000..ddb1d86c
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,245 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -12863,7 +13494,22 @@ index 00000000..8cfa960e
 +
 +### Qual fio do display é qual?
 +
-+Os cabos do Devil's Eye têm 7 fios: dois de energia e cinco de sinal. Dá para
++Se atrás do seu display está escrito **LL-CARDIS-D V1.1**, com o cabo original:
++
++| Fio | Pad do display | Super Mini |
++| --- | --- | --- |
++| **vermelho** | G | **G** |
++| branco | R | 3 |
++| azul | D | 7 |
++| laranja | C | 6 |
++| amarelo | CS | 10 no display 1, 0 no display 2 |
++| preto | DC | 1 |
++| **cinza** | 3 | **3.3** |
++
++**Atenção:** neste cabo o vermelho é o GND, e quem leva os 3,3 V é o cinza. Confira com
++o que está impresso ao lado de cada pad antes de ligar.
++
++Em outro display, ou com outro cabo: são 7 fios, dois de energia e cinco de sinal. Dá para
 +descobrir tudo com o multímetro em continuidade, a placa antiga **fora da fonte**,
 +e os cabos ainda encaixados nela:
 +
@@ -12954,9 +13600,10 @@ index 00000000..8cfa960e
 +1. Com a placa ligada, pareada e mostrando "Pronto", feche o Monitor Serial e abra a
 +   página. Clique em **Conectar pela USB** e escolha a porta.
 +2. **Capturar do meu Muse** traz a imagem e os vídeos do seu avatar pela conexão da
-+   própria placa. A página converte tudo, cria as poses que o Muse não entrega e
-+   mostra como fica.
-+3. **Enviar para a placa**. O avatar aparece na hora, sem gravar firmware.
++   própria placa. A página converte tudo, tira dos próprios vídeos os olhos fechados e
++   a boca aberta, monta as poses que o Muse não entrega e mostra como fica.
++3. **Enviar para a placa**. O avatar aparece na hora, na tela inteira do display 1, sem
++   gravar firmware.
 +
 +Ele fica em uma área só dele na memória: continua lá sem energia e depois das
 +atualizações. Refazer o pareamento o apaga, porque ele é do dono da placa.
@@ -13002,6 +13649,7 @@ index 00000000..8cfa960e
 +| "bootloader desta placa não é o do Muse" | abra o `.ino` de dentro da pasta completa, com o `bootloader.bin` |
 +| A rede não conecta ou cai | placa perto do roteador, antena livre, `POTENCIA_WIFI = 34` ou menos |
 +| Reinicia ou diz "A tensão caiu" | outro cabo ou carregador, de 1 A ou mais |
++| O seu avatar sumiu depois da 1.7.0 | o formato mudou, para o dobro da resolução: abra a página e envie de novo |
 +| O avatar para por instantes | normal: ele cede a memória para a conversa |
 +
 +## Gerar o sketch de novo
@@ -13143,10 +13791,10 @@ index 00000000..6322df7b
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
 new file mode 100644
-index 00000000..4fd72298
+index 00000000..bce8707c
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,248 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -13175,8 +13823,9 @@ index 00000000..4fd72298
 +por cima do próprio sketch.
 +
 +**Testado:** a compilação com o núcleo 4.0.0 e a instalação inteira no emulador de
-+ESP32-C3 da Espressif, com cortes de energia no meio. **Ainda não testado:** a placa
-+real.
++ESP32-C3 da Espressif, com cortes de energia no meio. As versões 1.6 já rodam em um
++T8-C3 real, com os displays, o pareamento e a página do avatar. O que entrou na 1.7.0
++foi testado só no emulador.
 +
 +## 1. Ligar os fios
 +
@@ -13217,7 +13866,22 @@ index 00000000..4fd72298
 +
 +### Qual fio do display é qual?
 +
-+Os cabos do Devil's Eye têm 7 fios: dois de energia e cinco de sinal. Dá para
++Se atrás do seu display está escrito **LL-CARDIS-D V1.1**, com o cabo original:
++
++| Fio | Pad do display | T8-C3 |
++| --- | --- | --- |
++| **vermelho** | G | **GND** |
++| branco | R | IO0 |
++| azul | D | IO7 |
++| laranja | C | IO6 |
++| amarelo | CS | IO10 no display 1, IO8 no display 2 |
++| preto | DC | IO1 |
++| **cinza** | 3 | **3V3** |
++
++**Atenção:** neste cabo o vermelho é o GND, e quem leva os 3,3 V é o cinza. Confira com
++o que está impresso ao lado de cada pad antes de ligar.
++
++Em outro display, ou com outro cabo: são 7 fios, dois de energia e cinco de sinal. Dá para
 +descobrir tudo com o multímetro em continuidade, a placa antiga **fora da fonte**,
 +e os cabos ainda encaixados nela:
 +
@@ -13314,9 +13978,10 @@ index 00000000..4fd72298
 +1. Com a placa ligada, pareada e mostrando "Pronto", feche o Monitor Serial e abra a
 +   página. Clique em **Conectar pela USB** e escolha a porta.
 +2. **Capturar do meu Muse** traz a imagem e os vídeos do seu avatar pela conexão da
-+   própria placa. A página converte tudo, cria as poses que o Muse não entrega e
-+   mostra como fica.
-+3. **Enviar para a placa**. O avatar aparece na hora, sem gravar firmware.
++   própria placa. A página converte tudo, tira dos próprios vídeos os olhos fechados e
++   a boca aberta, monta as poses que o Muse não entrega e mostra como fica.
++3. **Enviar para a placa**. O avatar aparece na hora, na tela inteira do display 1, sem
++   gravar firmware.
 +
 +Ele fica em uma área só dele na memória: continua lá sem energia e depois das
 +atualizações. Refazer o pareamento o apaga, porque ele é do dono da placa.
@@ -13362,6 +14027,7 @@ index 00000000..4fd72298
 +| "bootloader desta placa não é o do Muse" | abra o `.ino` de dentro da pasta completa, com o `bootloader.bin` |
 +| O Wi-Fi cai com o roteador perto | `POTENCIA_WIFI = 34` |
 +| Reinicia ou diz "A tensão caiu" | outro cabo ou carregador, de 1 A ou mais |
++| O seu avatar sumiu depois da 1.7.0 | o formato mudou, para o dobro da resolução: abra a página e envie de novo |
 +| O avatar para por instantes | normal: ele cede a memória para a conversa |
 +
 +## Gerar o sketch de novo

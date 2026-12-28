@@ -34,8 +34,8 @@
           this.estado = await this.perguntar('avatar?', 2000).catch(e => { if (e.codigo === 'silencio') return null; throw e; });
           if (this.estado) break;
         }
-        if (!this.estado) throw new Error('A placa não respondeu. Ela precisa ter o Muse 1.6.0 ou mais novo: grave o sketch desta versão e tente de novo.');
-        if (this.estado.format !== 1) throw new Error('Esta página e o firmware da placa são de versões diferentes. Atualize os dois.');
+        if (!this.estado) throw new Error('A placa não respondeu. Ela precisa ter o Muse 1.6.0 ou mais novo: grave o sketch pelo cabo e tente de novo.');
+        if (this.estado.format > 2) throw new Error('A placa é mais nova que esta página. Recarregue a página com Ctrl+F5.');
         if (!this.estado.room) throw new Error('Esta placa ainda tem a divisão de memória da versão 1.5.0. Grave o sketch 1.6.0 pelo cabo uma vez: o pareamento continua.');
       } catch (e) {
         await this.fechar();
@@ -108,7 +108,7 @@
         await this.dizer(`avatar.get=${de},${quanto},${caminho}`);
         let r;
         do { r = await this.linha(16000); } while (!r.startsWith('@avatar {'));
-        r = JSON.parse(r.slice(8));
+        try { r = JSON.parse(r.slice(8)); } catch { throw new ErroDaPlaca('', 'soma'); }
         if (!r.get) throw new ErroDaPlaca('', r.error);
         if (r.from !== de) throw new ErroDaPlaca('', 'soma');   // a resposta atrasada de outro pedido
         const bytes = new Uint8Array(r.size);
@@ -117,7 +117,9 @@
           const l = await this.linha(5000);
           if (l.startsWith('@avatar.end')) break;
           if (!l.startsWith('@avatar.data ')) continue;
-          const b = deBase64(l.slice(13));
+          let b;
+          /* Uma linha do registro da placa pode cair no meio de uma de dados: o pedaço vem de novo. */
+          try { b = deBase64(l.slice(13)); } catch { throw new ErroDaPlaca('', 'soma'); }
           if (em + b.length > bytes.length) throw new ErroDaPlaca('', 'soma');
           bytes.set(b, em);
           em += b.length;
@@ -141,10 +143,11 @@
         } catch (e) {
           if (!e.codigo || e.codigo === 'caiu' || ++falhas > 20) {
             throw !e.codigo || e.message ? e : new Error(e.codigo === 'offline' ? 'A placa não está conectada ao Muse. Espere aparecer "Pronto" no display 2 e tente de novo.' :
-              e.codigo === 'memory' ? 'A placa está sem memória livre agora. Reinicie-a e tente de novo.' : 'O Muse não entregou este arquivo.');
+              e.codigo === 'memory' ? 'A placa está sem memória livre agora. Reinicie-a e tente de novo.' :
+              e.codigo === 'soma' ? 'Os dados chegam com falhas pelo cabo. Troque o cabo ou a porta USB e tente de novo.' : 'O Muse não entregou este arquivo.');
           }
           if (e.codigo === 'invalid') throw new Error('O Muse mandou um endereço de arquivo que a placa não reconhece.');
-          if (e.codigo === 'memory' || (e.codigo === 'failed' && falhas > 3 && caminho !== IDENTIDADE)) this.quanto = Math.max(1024, this.quanto >> 1);
+          if (e.codigo === 'memory' || (['failed', 'soma'].includes(e.codigo) && falhas > 3 && caminho !== IDENTIDADE)) this.quanto = Math.max(1024, this.quanto >> 1);
           if (e.codigo === 'offline') avisar('Esperando a placa voltar a falar com o Muse');
           await espera(e.codigo === 'soma' ? 50 : Math.min(5000, 500 * falhas));
         }
@@ -193,7 +196,7 @@
     }
 
     async enviar(bytes, avisar) {
-      const erro = { no_room: 'Esta placa não tem lugar para um avatar. Grave o sketch 1.6.0.', too_big: 'O avatar ficou maior que o espaço da placa.', flash: 'A memória da placa não gravou. Tente de novo.' };
+      const erro = { no_room: 'Esta placa não tem lugar para um avatar. Grave pelo cabo o sketch mais novo.', too_big: 'O avatar ficou maior que o espaço da placa.', flash: 'A memória da placa não gravou. Tente de novo.' };
       const certo = (r, qual) => { if (!r[qual]) throw new Error(erro[r.error] || `A placa recusou o avatar (${r.error}).`); };
       const crc = new DataView(bytes.buffer, bytes.byteOffset).getUint32(12, true);
       for (let tentativa = 0; ; tentativa++) {
@@ -214,6 +217,12 @@
       if (this.estado.crc !== crc) throw new Error('A placa não confirmou o avatar novo. Tente de novo.');
       return this.estado;
     }
+
+    /* As versões antes da 1.7.0 não leem o formato novo do avatar. */
+    get antiga() { return this.estado.format < 2; }
+
+    /* A resposta aparece no display 2. */
+    procurarAtualizacao() { return this.dizer('update.check'); }
 
     async apagar() {
       const r = await this.perguntar('avatar.clear');

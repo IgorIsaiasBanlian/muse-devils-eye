@@ -4,6 +4,19 @@
 novos, das placas. O que toca em código compartilhado está abaixo, sempre atrás
 de uma opção de configuração. Nas outras placas do SDK essas opções ficam desligadas.
 
+## Desde a 1.6.1, para o avatar em alta resolução e o menu na tela redonda
+
+| Arquivo | Mudança | Opção |
+| --- | --- | --- |
+| `components/muse/muse_flash_avatar.c`, `.h` | formato novo: 120 x 120, várias paletas, remendos, compressão aritmética | `MUSE_AVATAR_FLASH` |
+| `components/muse/muse_ui.c` | o avatar do dono é desenhado direto no quadro, na tela inteira, e só onde mudou; o original fica com 192 pontos | `MUSE_AVATAR_FLASH` |
+| `avatar/muse_pixel.c`, `components/muse/muse_pixel.h` | saem os ganchos da 1.6.0: o desenho do avatar original não sabe mais do outro | |
+| `components/muse/muse_menu.c` | em tela redonda, três itens por vez, com o valor embaixo do nome, tudo centrado; as dicas dizem "Segure" e "Toque" onde há um botão só | `MUSE_CARDIS` |
+| `components/muse/muse_lang.c` | as palavras dessas dicas em português | o idioma |
+| `main/cardis_avatar.c` | cada linha de dados sai em uma escrita só | `MUSE_AVATAR_FLASH` |
+
+O menu novo vale para as três placas deste repositório, que têm a mesma tela. Nas outras placas do SDK nada muda.
+
 ## Desde a 1.6.0, para os LEDs
 
 Só arquivos das próprias placas: `cardis_hw.h`, `cardis_config.c` e `ll_cardis_m.h` aceitam o GPIO0 onde a bateria não é lida. Nenhum arquivo compartilhado do SDK mudou.
@@ -12,7 +25,6 @@ Só arquivos das próprias placas: `cardis_hw.h`, `cardis_config.c` e `ll_cardis
 
 | Arquivo | Mudança | Opção |
 | --- | --- | --- |
-| `avatar/muse_pixel.c` | se há um avatar gravado, ele é desenhado no lugar do original; a paleta passa a ter 32 lugares | `MUSE_AVATAR_FLASH` |
 | `components/muse/muse_flash_avatar.c`, `.h` | novos: o formato, o decodificador e a escolha do quadro | `MUSE_AVATAR_FLASH` |
 | `main/cardis_avatar.c` | novo: os comandos USB da página, sobre `avatar_request.c`, que já é do SDK e não mudou | `MUSE_AVATAR_FLASH` |
 | `main/cardis_wifi.c`, `main/app.c` | novo arquivo e uma chamada: o limite da força do Wi-Fi | só nas placas ESP32-C3 |

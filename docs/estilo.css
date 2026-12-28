@@ -125,6 +125,7 @@ section header p { grid-column: 2; text-wrap: balance; }
 .aviso, .erro { margin: 28px var(--p) 0; padding: 14px 20px; max-width: none; color: var(--uva); background: var(--ambar); box-shadow: 4px 0 0 var(--ambar), -4px 0 0 var(--ambar); }
 .erro { color: #fff; background: var(--erro); box-shadow: 4px 0 0 var(--erro), -4px 0 0 var(--erro); }
 #etapa1 .aviso, #etapa1 .erro { margin-top: 20px; }
+#etapa1 .aviso .botoes { margin: 12px 0 0; }
 
 /* ---- botões ---- */
 
@@ -216,32 +217,26 @@ meter::-moz-meter-bar { background: var(--violeta); }
 @container (min-width: 460px) {
   .bancada { grid-template-columns: 256px minmax(0, 1fr); }
 }
-.rosto { position: relative; width: 256px; height: 256px; background: repeating-conic-gradient(#33196b 0 25%, var(--uva) 0 50%) 0 0 / 32px 32px; touch-action: none; }
-.rosto canvas { display: block; width: 100%; height: 100%; }
-/* cada marca tem o tamanho do olho ou da boca que ela marca, e uma área de toque maior em volta */
-.alca, .alca:hover, .alca:active {
-  --c: var(--ambar);
-  position: absolute;
-  margin: 0;
-  padding: 0;
-  background: none;
-  box-shadow: 0 0 0 4px var(--c), 0 0 0 6px var(--uva);
-  transform: translate(-50%, -50%);
-  cursor: grab;
-  touch-action: none;
-}
-.alca::before { content: ""; position: absolute; inset: -10px; }
-.alca.boca { height: 12px; }
-.alca:hover { --c: #fff; }
-.alca:active { cursor: grabbing; }
-.alca:focus-visible { --c: #fff; outline: 4px solid var(--violeta); outline-offset: 6px; }
+.rosto { position: relative; width: 256px; height: 256px; background: repeating-conic-gradient(#33196b 0 25%, var(--uva) 0 50%) 0 0 / 32px 32px; }
+.rosto canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+.alvo { position: absolute; width: 20px; height: 20px; translate: -50% -50%; pointer-events: none; background: linear-gradient(var(--ambar) 0 0) center / 4px 100% no-repeat, linear-gradient(var(--ambar) 0 0) center / 100% 4px no-repeat; filter: drop-shadow(0 0 0 var(--uva)) drop-shadow(1px 1px 0 var(--uva)) drop-shadow(-1px -1px 0 var(--uva)); }
+.partes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 6px 0; padding: 0 4px 4px; border: 0; min-width: 0; }
+.partes legend { padding: 0 0 10px; margin-left: -4px; font-size: 16px; line-height: 21px; }
+.partes label { position: relative; }
+.partes label:first-of-type { grid-column: 1 / -1; }
+.partes input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.partes span { --c: #e4dff2; display: block; background: var(--c); box-shadow: 4px 0 0 var(--c), -4px 0 0 var(--c), 0 4px 0 var(--c), 0 -4px 0 var(--c); font: 600 15px/24px var(--leitura); text-align: center; }
+.partes input:hover + span { --c: #d9cdff; }
+.partes input:checked + span { --c: var(--violeta); color: #fff; }
+.partes input:focus-visible + span { outline: 4px solid var(--uva); outline-offset: 5px; }
+#contaRosto { font-size: 16px; line-height: 21px; }
 
 /* ---- etapa 4: três por três ---- */
 
-.janela { display: block; background: radial-gradient(closest-side, #000 95%, transparent 0); width: 240px; height: 240px; margin: 8px; image-rendering: pixelated; }
+.janela { display: block; background: radial-gradient(closest-side, #000 95%, transparent 0); width: 240px; height: 240px; margin: 8px; }
 .poses { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px 32px; list-style: none; padding: 0; }
-.poses li { display: grid; grid-template-columns: 160px minmax(0, 1fr); grid-template-rows: 1fr auto 1fr; column-gap: 20px; }
-.poses .janela { grid-row: 1 / 4; width: 160px; height: 160px; margin: 0; }
+.poses li { display: grid; grid-template-columns: 180px minmax(0, 1fr); grid-template-rows: 1fr auto 1fr; column-gap: 20px; }
+.poses .janela { grid-row: 1 / 4; width: 180px; height: 180px; margin: 0; }
 .poses strong { align-self: end; font: 37.33px/1 var(--pixelada); }
 .poses small { margin-top: 4px; font-size: 16px; color: #c3b2f5; }
 .poses .botoes { gap: 16px; margin-top: 10px; }

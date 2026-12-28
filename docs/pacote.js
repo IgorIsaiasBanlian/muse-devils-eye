@@ -3,14 +3,20 @@
 window.Muse = window.Muse || {};
 
 (function (Muse) {
-  const LADO = 64;
+  const LADO = 120;
   const CELULAS = LADO * LADO;
+  const CORES = 32;
   const ESTADOS = ['idle', 'listening', 'thinking', 'working', 'speaking', 'happy', 'boot', 'error', 'off'];
   const VARIANTES = 4;
   const TIPO = { repete: 0, para: 1, boca: 2, volume: 3 };
-  const CABECALHO = 156;
+  const CAMADAS = 4;                  // remendos ao mesmo tempo, e quantos quadradinhos eles podem cobrir juntos
+  const COBRE = 2048;
+  const CORRENTE = 48;                // quadros em fila que um só pode precisar
+  const CABECALHO = 96;
   const ESPACO = 0x18000;             // a partição do avatar
-  const MAGICA = [77, 85, 83, 69, 65, 86, 49, 0];   // "MUSEAV1"
+  const MAGICA = [77, 85, 83, 69, 65, 86, 50, 0];   // "MUSEAV2"
+  /* As perguntas do código, na ordem do firmware: igual, oeste, norte, quadro sozinho, remendo, cor. */
+  const IGUAL = 0, OESTE = 128, NORTE = 160, SOZINHO = 192, REMENDO = 384, COR = 576, PERGUNTAS = 1600;
 
   const TABELA = new Uint32Array(256).map((_, n) => {
     for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1;
@@ -22,183 +28,245 @@ window.Muse = window.Muse || {};
     return (c ^ 0xFFFFFFFF) >>> 0;
   }
 
-  /* Um quadro na menor lista de operações possível: programação dinâmica, do fim para o começo. */
-  function codificar(celulas, base, bits) {
-    const custo = new Int32Array(CELULAS + 1), op = new Uint8Array(CELULAS), tam = new Uint8Array(CELULAS);
-    let igual = 0, corrida = 0, acima = 0;
-    for (let i = CELULAS - 1; i >= 0; i--) {
-      const c = celulas[i];
-      igual = c === (base ? base[i] : 0) ? igual + 1 : 0;
-      corrida = i + 1 < CELULAS && celulas[i + 1] === c ? corrida + 1 : 1;
-      acima = i >= LADO && celulas[i - LADO] === c ? acima + 1 : 0;
-      const resta = Math.min(64, CELULAS - i);
-      let melhor = 1e9, mop = 3, mtam = 1;
-      const tentar = (qual, ate, fixo) => {
-        for (let n = Math.min(resta, ate); n > 0; n--) {
-          const v = custo[i + n] + (qual === 3 ? 1 + ((n * bits + 7) >> 3) : fixo);
-          if (v < melhor) { melhor = v; mop = qual; mtam = n; }
-        }
-      };
-      tentar(0, igual, 1);
-      tentar(2, acima, 1);
-      tentar(1, corrida, 2);
-      tentar(3, 64, 0);
-      custo[i] = melhor; op[i] = mop; tam[i] = mtam;
+  /* ---- o código aritmético ---- */
+
+  /* Só conta as respostas, para saber as chances de cada pergunta. */
+  class Conta {
+    constructor() { this.sim = new Float64Array(PERGUNTAS); this.nao = new Float64Array(PERGUNTAS); }
+    diz(q, b) { if (b) this.sim[q]++; else this.nao[q]++; return b; }
+    chances() { return Uint8Array.from(this.sim, (s, q) => Math.max(1, Math.min(255, Math.round(256 * (s + 0.4) / (s + this.nao[q] + 0.8))))); }
+  }
+
+  class Escreve {
+    constructor(chances) { this.chances = chances; this.saida = []; this.novo(); }
+    novo() { this.baixo = 0; this.alto = 0xFFFFFFFF; }
+    diz(q, b) {
+      const meio = this.baixo + ((this.alto - this.baixo) >>> 8) * this.chances[q];
+      if (b) this.alto = meio; else this.baixo = meio + 1;
+      while ((this.baixo ^ this.alto) >>> 24 === 0) {
+        this.saida.push(this.alto >>> 24);
+        this.baixo = (this.baixo << 8) >>> 0;
+        this.alto = ((this.alto << 8) | 255) >>> 0;
+      }
+      return b;
     }
-    const saida = [];
-    for (let i = 0; i < CELULAS; i += tam[i]) {
-      saida.push(op[i] << 6 | (tam[i] - 1));
-      if (op[i] === 1) {
-        saida.push(celulas[i]);
-      } else if (op[i] === 3) {
-        let janela = 0, tem = 0;
-        for (let k = 0; k < tam[i]; k++) {
-          janela |= celulas[i + k] << tem;
-          tem += bits;
-          while (tem >= 8) { saida.push(janela & 255); janela >>>= 8; tem -= 8; }
-        }
-        if (tem) saida.push(janela & 255);
+    /* O menor fim que não muda com o que vier depois. */
+    fim() {
+      for (let n = 1; n <= 4; n++) {
+        const resto = 2 ** (32 - 8 * n) - 1, v = Math.ceil(this.baixo / (resto + 1)) * (resto + 1);
+        if (v + resto > this.alto && n < 4) continue;
+        for (let k = 0; k < n; k++) this.saida.push(Math.floor(v / 2 ** (24 - 8 * k)) & 255);
+        break;
+      }
+      this.novo();
+    }
+  }
+
+  class Le {
+    constructor(bytes, em, chances) {
+      this.b = bytes; this.em = em; this.chances = chances; this.baixo = 0; this.alto = 0xFFFFFFFF; this.valor = 0;
+      for (let i = 0; i < 4; i++) this.valor = ((this.valor << 8) | this.byte()) >>> 0;
+    }
+    byte() { return this.em < this.b.length ? this.b[this.em++] : 0; }
+    diz(q) {
+      const meio = this.baixo + ((this.alto - this.baixo) >>> 8) * this.chances[q], b = this.valor <= meio;
+      if (b) this.alto = meio; else this.baixo = meio + 1;
+      while ((this.baixo ^ this.alto) >>> 24 === 0) {
+        this.baixo = (this.baixo << 8) >>> 0;
+        this.alto = ((this.alto << 8) | 255) >>> 0;
+        this.valor = ((this.valor << 8) | this.byte()) >>> 0;
+      }
+      return b;
+    }
+  }
+
+  /* As mesmas perguntas servem para escrever e para ler: quem escreve sabe a cor `v`, quem lê descobre. */
+  function cor(c, norte, v) {
+    let n = 1;
+    for (let k = 4; k >= 0; k--) n = n * 2 + (c.diz(COR + norte * CORES + n, (v >> k & 1) === 1) ? 1 : 0);
+    return n - CORES;
+  }
+
+  /* Um quadro sozinho, ou um remendo de l x a. */
+  function sozinho(c, tipo, cel, l, a) {
+    const le = c instanceof Le;
+    for (let y = 0, i = 0; y < a; y++) {
+      let o = 0, o2 = 0, no = 0;
+      for (let x = 0; x < l; x++, i++) {
+        const v = cel[i], n = y ? cel[i - l] : 0, ne = y && x + 1 < l ? cel[i - l + 1] : 0;
+        const q = tipo + ((o === no) | (n === no) << 1 | (n === ne) << 2 | (o === n) << 3 | (o2 === o) << 4 | (o === 0) << 5);
+        let r;
+        if (c.diz(q, v === o)) r = o;
+        else if (n !== o && c.diz(q + 64, v === n)) r = n;
+        else if (ne !== o && ne !== n && c.diz(q + 128, v === ne)) r = ne;
+        else r = cor(c, n, v);
+        if (le) cel[i] = r;
+        o2 = o; o = r; no = n;
       }
     }
-    return Uint8Array.from(saida);
+  }
+
+  /* Um quadro a partir do anterior. */
+  function seguinte(c, cel, antes) {
+    const le = c instanceof Le;
+    for (let y = 0, i = 0; y < LADO; y++) {
+      for (let x = 0; x < LADO; x++, i++) {
+        const v = cel[i], era = antes[i], leste = x + 1 < LADO;
+        const o = x ? cel[i - 1] : 0, n = y ? cel[i - LADO] : 0, no = x && y ? cel[i - LADO - 1] : 0, ne = y && leste ? cel[i - LADO + 1] : 0;
+        const o0 = x ? antes[i - 1] : 0, n0 = y ? antes[i - LADO] : 0, no0 = x && y ? antes[i - LADO - 1] : 0, ne0 = y && leste ? antes[i - LADO + 1] : 0;
+        let k = (o === o0) | (n === n0) << 1 | (ne === ne0) << 2 | (no === no0) << 3 | (era === o0) << 4 | (era === n0) << 5 | (leste && antes[i + 1] === era) << 6;
+        let r = era;
+        if (!c.diz(IGUAL + k, v === era)) {
+          k = (o === era) | (n === era) << 1 | (o === n) << 2 | (n === ne) << 3 | (o === no) << 4;
+          if (o !== era && c.diz(OESTE + k, v === o)) r = o;
+          else if (n !== era && n !== o && c.diz(NORTE + k, v === n)) r = n;
+          else r = cor(c, n, v);
+        }
+        if (le) cel[i] = r;
+      }
+    }
   }
 
   const para565 = ([r, g, b]) => (r >> 3) << 11 | (g >> 2) << 5 | b >> 3;
   const de565 = v => [(v >> 11 & 31) * 255 / 31 | 0, (v >> 5 & 63) * 255 / 63 | 0, (v & 31) * 255 / 31 | 0];
 
-  /* avatar: {nome, paleta: [[r,g,b]...], clipes: [{tipo, olhares, ms: [...], quadros: [Uint8Array]}], toca: {estado: [clipe...]}} */
+  /* avatar: {nome, paletas: [[[r, g, b]...]...], quadros: [{cel, segue}], remendos: [null | {x, y, l, a, cel}],
+   * passos: [{quadro, ms, remendo, fixos}], clipes: [{primeiro, passos, tipo, olhares, paleta}], toca: {estado: [clipe...]}}.
+   * `segue`: o quadro parte do anterior. */
   function montar(avatar) {
-    const bits = avatar.paleta.length <= 16 ? 4 : 5, lista = [];
-    for (const clipe of avatar.clipes) {
-      clipe.primeiro = lista.length;
-      const o = clipe.olhares || 1;
-      let corrente = 0;                // quantos quadros em fila um quadro já precisa
-      clipe.quadros.forEach((celulas, i) => {
-        const volta = i % o || (i >= o ? o : 0);
-        let dados = codificar(celulas, null, bits), usa = 0;
-        if (volta && corrente < 60) {
-          const curto = codificar(celulas, clipe.quadros[i - volta], bits);
-          if (curto.length < dados.length) { dados = curto; usa = volta; }
-        }
-        if (i % o === 0) corrente = usa ? corrente + 1 : 0;
-        lista.push({ dados, ms: clipe.ms[Math.floor(i / o)], volta: usa });
-      });
-    }
-    const inicio = CABECALHO + avatar.clipes.length * 8 + lista.length * 8;
-    const total = lista.reduce((n, q) => n + q.dados.length, inicio);
-    const bytes = new Uint8Array(total), v = new DataView(bytes.buffer);
+    const { paletas, quadros, remendos, passos, clipes } = avatar, unicos = new Map();
+    for (const r of remendos) if (r) { r.chave = r.l + ',' + r.a + ':' + r.cel.join(); if (!unicos.has(r.chave)) unicos.set(r.chave, { r, em: 0 }); }
+    const passar = (c, depois) => {
+      quadros.forEach((q, i) => { if (q.segue) seguinte(c, q.cel, quadros[i - 1].cel); else sozinho(c, SOZINHO, q.cel, LADO, LADO); depois(q); });
+      for (const u of unicos.values()) { sozinho(c, REMENDO, u.r.cel, u.r.l, u.r.a); depois(u); }
+    };
+    const conta = new Conta();
+    passar(conta, () => {});
+    const chances = conta.chances(), escreve = new Escreve(chances);
+    const inicio = CABECALHO + paletas.length * CORES * 2 + (clipes.length + passos.length + remendos.length) * 8 + quadros.length * 4 + PERGUNTAS;
+    let em = inicio;
+    passar(escreve, onde => { onde.em = em; escreve.fim(); em = inicio + escreve.saida.length; });
+    const bytes = new Uint8Array(em), v = new DataView(bytes.buffer);
     bytes.set(MAGICA, 0);
-    v.setUint32(8, total, true);
-    bytes.set([LADO, LADO, avatar.paleta.length, avatar.clipes.length], 16);
-    v.setUint16(20, lista.length, true);
-    let nome = new TextEncoder().encode(avatar.nome || 'Meu avatar');
-    for (let n = 32; nome.length > 32; n--) nome = new TextEncoder().encode(avatar.nome.slice(0, n));
-    bytes.set(nome, 24);
-    avatar.paleta.forEach((cor, i) => v.setUint16(56 + 2 * i, i ? para565(cor) : 0, true));
+    v.setUint32(8, em, true);
+    bytes.set([LADO, paletas.length, clipes.length], 16);
+    [passos.length, remendos.length, quadros.length].forEach((n, i) => v.setUint16(20 + 2 * i, n, true));
     ESTADOS.forEach((e, s) => {
-      for (let k = 0; k < VARIANTES; k++) bytes[120 + s * VARIANTES + k] = avatar.toca[e] && k < avatar.toca[e].length ? avatar.toca[e][k] : 255;
+      for (let k = 0; k < VARIANTES; k++) bytes[60 + s * VARIANTES + k] = avatar.toca[e] && k < avatar.toca[e].length ? avatar.toca[e][k] : 255;
     });
-    let em = CABECALHO;
-    for (const c of avatar.clipes) {
+    em = CABECALHO;
+    for (const p of paletas) { p.forEach((c, i) => v.setUint16(em + 2 * i, i ? para565(c) : 0, true)); em += CORES * 2; }
+    for (const c of clipes) {
       v.setUint16(em, c.primeiro, true);
-      v.setUint16(em + 2, c.quadros.length, true);
-      bytes[em + 4] = c.tipo;
-      bytes[em + 5] = c.olhares || 1;
+      v.setUint16(em + 2, c.passos, true);
+      bytes.set([c.tipo, c.olhares, c.paleta], em + 4);
       em += 8;
     }
-    let dados = inicio;
-    for (const q of lista) {
-      v.setUint32(em, dados, true);
-      v.setUint16(em + 4, q.ms, true);
-      bytes[em + 6] = q.volta;
-      bytes.set(q.dados, dados);
-      dados += q.dados.length;
+    for (const p of passos) {
+      [p.quadro, p.ms, p.remendo].forEach((n, i) => v.setUint16(em + 2 * i, n, true));
+      bytes[em + 6] = p.fixos;
       em += 8;
     }
-    v.setUint32(12, crc32(bytes, 16), true);
+    for (const r of remendos) {
+      if (r) { v.setUint32(em, unicos.get(r.chave).em, true); bytes.set([r.x, r.y, r.l, r.a], em + 4); }
+      em += 8;
+    }
+    for (const q of quadros) { v.setUint32(em, q.segue ? q.em : q.em + 2 ** 31, true); em += 4; }
+    bytes.set(chances, em);
+    bytes.set(escreve.saida, inicio);
+    return renomear(bytes, avatar.nome);
+  }
+
+  /* Uma cópia do pacote com outro nome. */
+  function renomear(pacote, nome) {
+    const bytes = pacote.slice();
+    let n = new TextEncoder().encode(nome || 'Meu avatar');
+    for (let l = 32; n.length > 32; l--) n = new TextEncoder().encode(nome.slice(0, l));
+    bytes.fill(0, 28, 60);
+    bytes.set(n, 28);
+    new DataView(bytes.buffer).setUint32(12, crc32(bytes, 16), true);
     return bytes;
   }
 
   /* Lê um pacote como o firmware: a prévia mostra o que a placa vai mostrar, e um arquivo errado é recusado aqui. */
   class Pacote {
     constructor(bytes) {
-      const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), erro = () => { throw new Error('Este arquivo não é um avatar feito por esta página.'); };
-      if (bytes.length < CABECALHO + 17 || MAGICA.some((b, i) => bytes[i] !== b) || v.getUint32(8, true) !== bytes.length ||
-          v.getUint32(12, true) !== crc32(bytes, 16) || bytes[16] !== LADO || bytes[17] !== LADO) erro();
+      const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      if (bytes.length > CABECALHO && MAGICA.every((b, i) => i === 6 || bytes[i] === b) && bytes[6] === 49) {
+        throw new Error('Este avatar foi salvo na versão antiga, de menos resolução. Capture ou abra a imagem de novo e salve outra vez.');
+      }
+      if (bytes.length < CABECALHO + PERGUNTAS || MAGICA.some((b, i) => bytes[i] !== b) || v.getUint32(8, true) !== bytes.length ||
+          v.getUint32(12, true) !== crc32(bytes, 16) || bytes[16] !== LADO) throw new Error('Este arquivo não é um avatar feito por esta página.');
+      const lista = (n, tamanho, ler) => Array.from({ length: n }, () => { const r = ler(em); em += tamanho; return r; });
+      const u16 = i => v.getUint16(i, true), nome = bytes.subarray(28, 60), fim = nome.indexOf(0);
+      let em = CABECALHO;
       this.bytes = bytes;
       this.crc = v.getUint32(12, true);
-      this.cores = bytes[18];
-      this.bits = this.cores <= 16 ? 4 : 5;
-      const clipes = bytes[19], quadros = v.getUint16(20, true), nome = bytes.subarray(24, 56), fim = nome.indexOf(0);
       this.nome = new TextDecoder().decode(fim < 0 ? nome : nome.subarray(0, fim));
-      this.paleta = Array.from({ length: this.cores }, (_, i) => i ? de565(v.getUint16(56 + 2 * i, true)) : [0, 0, 0]);
       this.toca = {};
-      ESTADOS.forEach((e, s) => { this.toca[e] = [...bytes.subarray(120 + 4 * s, 124 + 4 * s)].filter(c => c !== 255); });
-      this.clipes = Array.from({ length: clipes }, (_, i) => {
-        const em = CABECALHO + 8 * i;
-        return { primeiro: v.getUint16(em, true), quadros: v.getUint16(em + 2, true), tipo: bytes[em + 4], olhares: bytes[em + 5] };
-      });
-      const lista = CABECALHO + 8 * clipes;
-      this.quadros = Array.from({ length: quadros }, (_, i) => ({
-        de: v.getUint32(lista + 8 * i, true), ate: i + 1 < quadros ? v.getUint32(lista + 8 * i + 8, true) : bytes.length,
-        ms: v.getUint16(lista + 8 * i + 4, true), volta: bytes[lista + 8 * i + 6],
-      }));
+      ESTADOS.forEach((e, s) => { this.toca[e] = [...bytes.subarray(60 + 4 * s, 64 + 4 * s)].filter(c => c !== 255); });
+      this.paletas = lista(bytes[17], CORES * 2, i => Array.from({ length: CORES }, (_, c) => c ? de565(u16(i + 2 * c)) : [0, 0, 0]));
+      this.clipes = lista(bytes[18], 8, i => ({ primeiro: u16(i), passos: u16(i + 2), tipo: bytes[i + 4], olhares: bytes[i + 5], paleta: bytes[i + 6] }));
+      this.passos = lista(u16(20), 8, i => ({ quadro: u16(i), ms: u16(i + 2), remendo: u16(i + 4), fixos: bytes[i + 6] }));
+      this.remendos = lista(u16(22), 8, i => ({ em: v.getUint32(i, true), x: bytes[i + 4], y: bytes[i + 5], l: bytes[i + 6], a: bytes[i + 7] }));
+      this.quadros = lista(u16(24), 4, i => { const n = v.getUint32(i, true); return { em: n % 2 ** 31, segue: n < 2 ** 31 }; });
+      this.chances = bytes.subarray(em, em + PERGUNTAS);
       this.prontos = new Map();
     }
 
     quadro(n) {
-      let c = this.prontos.get(n);
-      if (c) return c;
-      const q = this.quadros[n], b = this.bytes, saida = q.volta ? this.quadro(n - q.volta).slice() : new Uint8Array(CELULAS);
-      let i = q.de, em = 0;
-      while (em < CELULAS) {
-        if (i >= q.ate) throw new Error('quadro incompleto');
-        const op = b[i] >> 6, n1 = (b[i++] & 63) + 1;
-        if (op === 1) {
-          saida.fill(b[i++], em, em + n1);
-        } else if (op === 2) {
-          for (let k = 0; k < n1; k++) saida[em + k] = saida[em + k - LADO];
-        } else if (op === 3) {
-          let janela = 0, tem = 0;
-          for (let k = 0; k < n1; k++) {
-            if (tem < this.bits) { janela |= b[i++] << tem; tem += 8; }
-            saida[em + k] = janela & ((1 << this.bits) - 1);
-            janela >>>= this.bits;
-            tem -= this.bits;
-          }
-        }
-        em += n1;
+      const falta = [];
+      while (!this.prontos.has(n)) { falta.push(n); if (!this.quadros[n].segue) break; n--; }
+      let cel = this.prontos.get(n);
+      while (falta.length) {
+        const k = falta.pop(), q = this.quadros[k], c = new Le(this.bytes, q.em, this.chances), novo = new Uint8Array(CELULAS);
+        if (q.segue) seguinte(c, novo, cel); else sozinho(c, SOZINHO, novo, LADO, LADO);
+        this.prontos.set(k, cel = novo);
       }
-      if (i !== q.ate) throw new Error('quadro com sobra');
-      this.prontos.set(n, saida);
-      return saida;
+      return cel;
     }
 
-    conferir() {
-      for (let i = 0; i < this.quadros.length; i++) this.quadro(i);
-      return this;
+    remendo(n) {
+      const r = this.remendos[n];
+      if (!r.cel) { r.cel = new Uint8Array(r.l * r.a); if (r.cel.length) sozinho(new Le(this.bytes, r.em, this.chances), REMENDO, r.cel, r.l, r.a); }
+      return r;
+    }
+
+    /* A tela de um passo, com os remendos por cima. */
+    tela(passo, olhar, olhares) {
+      const p = this.passos[passo], camadas = Array.from({ length: p.fixos }, (_, i) => p.remendo + i);
+      if (olhares > 1) camadas.push(p.remendo + p.fixos + olhar);
+      const cel = this.quadro(p.quadro);
+      if (!camadas.length) return cel;
+      const saida = cel.slice();
+      for (const c of camadas) {
+        const r = this.remendo(c);
+        for (let y = 0, i = 0; y < r.a; y++) for (let x = 0; x < r.l; x++, i++) if (r.cel[i]) saida[(r.y + y) * LADO + r.x + x] = r.cel[i];
+      }
+      return saida;
     }
   }
 
-  /* Qual quadro aparece quando: a mesma conta de frame_for(), no firmware. */
+  /* O que aparece quando: a mesma conta de step_for(), no firmware. */
   class Tocador {
     constructor(pacote) {
       this.p = pacote;
       this.estado = null;
     }
 
-    quadro(estado, agora, volume, boca) {
+    /* {clipe, passo, olhar} */
+    agora(estado, agora, volume, boca) {
       const p = this.p;
       if (!p.toca[estado].length) estado = estado === 'thinking' && p.toca.working.length ? 'working' : estado === 'working' && p.toca.thinking.length ? 'thinking' : 'idle';
       if (estado !== this.estado) { this.estado = estado; this.variante = 0; this.desde = agora; }
-      let c, passos, passo = 0, resta = agora - this.desde;
-      const abrir = () => { c = p.clipes[p.toca[estado][this.variante]]; passos = c.quadros / c.olhares; passo = 0; };
-      const ms = () => p.quadros[c.primeiro + passo * c.olhares].ms;
+      let c, passo = 0, resta = agora - this.desde;
+      const abrir = () => { c = p.clipes[p.toca[estado][this.variante]]; passo = 0; };
+      const ms = () => p.passos[c.primeiro + passo].ms;
       abrir();
       while (resta >= ms()) {
         resta -= ms();
-        if (++passo < passos) continue;
-        if (c.tipo === TIPO.para) { passo = passos - 1; break; }
+        if (++passo < c.passos) continue;
+        if (c.tipo === TIPO.para) { passo = c.passos - 1; break; }
         this.variante = (this.variante + 1) % p.toca[estado].length;
         abrir();
         if (resta > 5000) resta = 0;
@@ -206,9 +274,9 @@ window.Muse = window.Muse || {};
       }
       const abertura = c.tipo === TIPO.boca ? boca * 1.3 : volume * 1.6;
       const olhar = c.olhares > 1 ? Math.max(0, Math.min(c.olhares - 1, Math.floor(abertura * c.olhares))) : 0;
-      return c.primeiro + passo * c.olhares + olhar;
+      return { clipe: c, passo: c.primeiro + passo, olhar };
     }
   }
 
-  Object.assign(Muse, { LADO, CELULAS, ESTADOS, TIPO, ESPACO, crc32, montar, Pacote, Tocador });
+  Object.assign(Muse, { LADO, CELULAS, CORES_MAX: CORES, ESTADOS, TIPO, CAMADAS, COBRE, CORRENTE, ESPACO, crc32, montar, renomear, Pacote, Tocador });
 })(window.Muse);

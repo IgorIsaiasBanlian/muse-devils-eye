@@ -21,9 +21,13 @@
         <p class="chamada">Capture o avatar que você usa no app, confira as poses e envie para a sua placa pelo cabo USB.</p>
         <section id="etapa1">
           <header><h2>Conecte a placa</h2></header>
-          <p>Serve para o LILYGO T8-C3 e o ESP32-C3 Super Mini, com o Muse 1.6.0 ou mais novo. Antes, feche o Monitor Serial da IDE do Arduino.</p>
+          <p>Serve para o LILYGO T8-C3 e o ESP32-C3 Super Mini, com o Muse 1.7.0 ou mais novo. Antes, feche o Monitor Serial da IDE do Arduino.</p>
           <p class="botoes"><button id="conectar" class="forte">Conectar pela USB</button> <button id="desconectar" hidden>Desconectar</button></p>
           <p class="cabo" id="cabo" role="status">Placa desconectada</p>
+          <div class="aviso" id="antiga" hidden>
+            <p>Esta placa tem uma versão antiga. Dá para capturar, mas ela só recebe o avatar em alta resolução depois da 1.7.0. Aperte aqui e, quando o aviso aparecer no display 2, siga o que ele pede.</p>
+            <p class="botoes"><button id="atualizar">Procurar a atualização</button></p>
+          </div>
           <p class="aviso" id="semSerial" hidden>Este navegador não acessa a porta USB. Abra esta página no Chrome ou no Edge, em um computador. Aqui você ainda pode criar o avatar e salvar o arquivo.</p>
           <p class="erro" id="erroPlaca" role="alert" hidden></p>
         </section>
@@ -70,27 +74,30 @@
   <section id="etapa3" inert>
     <div class="folha">
       <header>
-        <h2>Acerte o rosto e o tamanho</h2>
-        <p>Arraste as três marcas até os olhos e a boca. É por elas que a página faz o avatar piscar, sorrir e falar.</p>
+        <h2>Confira o rosto e o tamanho</h2>
+        <p>A página acha o rosto sozinha e procura, nos próprios vídeos do Muse, os olhos fechados e a boca aberta que ele já desenhou.</p>
       </header>
       <p class="aviso trava">Um avatar salvo já vem pronto, então aqui não há o que ajustar. Para mexer no desenho, capture de novo ou traga a imagem na etapa 2.</p>
       <div class="metades ajuste">
         <div class="quadro">
           <h3>Rosto</h3>
           <div class="bancada">
-            <div class="rosto" id="rosto">
-              <canvas id="neutro" width="256" height="256" role="img" aria-label="O avatar parado, com as marcas do rosto"></canvas>
-              <button class="alca" id="alcaE" aria-label="Olho da esquerda. Use as setas para mover" hidden></button>
-              <button class="alca" id="alcaD" aria-label="Olho da direita. Use as setas para mover" hidden></button>
-              <button class="alca boca" id="alcaBoca" aria-label="Boca. Use as setas para mover" hidden></button>
+            <div class="rosto">
+              <canvas id="neutro" width="256" height="256" tabindex="0" role="img" aria-label="O rosto de perto. Com uma parte escolhida ao lado, toque no lugar certo dela, ou use as setas"></canvas>
+              <span class="alvo" id="alvoE" hidden></span>
+              <span class="alvo" id="alvoD" hidden></span>
+              <span class="alvo" id="alvoBoca" hidden></span>
             </div>
             <div class="controles">
-              <label class="marca"><input type="checkbox" id="temOlhos" checked> Tem dois olhos à vista</label>
-              <label class="faixa">Largura dos olhos <input type="range" id="olho" min="6" max="40"></label>
-              <label class="faixa">Altura dos olhos <input type="range" id="olhoAlto" min="6" max="40"></label>
-              <label class="marca"><input type="checkbox" id="temBoca" checked> Tem boca</label>
-              <label class="faixa">Largura da boca <input type="range" id="bocaLarga" min="8" max="60"></label>
-              <label class="faixa" id="linhaQuadro">Quadro usado como base <input type="range" id="quadro" min="0" max="0" value="0"></label>
+              <p id="contaRosto" class="nota" role="status"></p>
+              <fieldset class="partes">
+                <legend>Algo fora do lugar? Escolha a parte e toque no ponto certo da imagem.</legend>
+                <label><input type="radio" name="marca" value="boca" checked><span>Boca</span></label>
+                <label><input type="radio" name="marca" value="e"><span>Olho esquerdo</span></label>
+                <label><input type="radio" name="marca" value="d"><span>Olho direito</span></label>
+              </fieldset>
+              <label class="marca"><input type="checkbox" id="temBoca" checked> Mexer a boca</label>
+              <label class="marca"><input type="checkbox" id="temOlhos" checked> Fechar os olhos</label>
             </div>
           </div>
         </div>
@@ -99,16 +106,15 @@
           <div class="bancada">
             <canvas class="janela" id="vivo" width="240" height="240" role="img" aria-label="Como fica no display"></canvas>
             <div class="controles">
-              <label class="faixa">Tamanho <input type="range" id="tamanho" min="34" max="56" value="46"></label>
-              <label class="faixa">Posição, de cima para baixo <input type="range" id="altura" min="-10" max="6" value="0"></label>
+              <label class="faixa">Aproximar <input type="range" id="zoom" min="80" max="200" value="100"></label>
+              <label class="faixa">Posição, de cima para baixo <input type="range" id="altura" min="-24" max="24" value="0"></label>
+              <label class="faixa">Nitidez dos traços <input type="range" id="detalhe" min="0" max="30" value="10"></label>
               <label class="faixa">Corte do fundo <input type="range" id="corte" min="0" max="80" value="26"></label>
-              <label class="faixa">Quantidade de cores <input type="range" id="cores" min="8" max="24" value="24"></label>
-              <label class="faixa">Nitidez dos detalhes <input type="range" id="detalhe" min="0" max="30" value="12"></label>
             </div>
           </div>
         </div>
       </div>
-      <p class="aviso" id="notaRosto" hidden>A página não teve certeza de onde fica o rosto. Confira as três marcas antes de continuar.</p>
+      <p class="aviso" id="notaRosto" hidden>A página não teve certeza de onde fica o rosto. Confira as três marcas na imagem.</p>
       <p class="aviso" id="notaFundo" hidden>O fundo desta imagem não é liso, então ele fica. Para o personagem aparecer solto, use uma imagem com fundo de uma cor só ou transparente.</p>
     </div>
   </section>
@@ -141,7 +147,7 @@
           <h3>Seu avatar</h3>
           <label class="nome">Nome do avatar <input id="nome" maxlength="28" value="Meu avatar" autocomplete="off"></label>
           <div class="medida"><label for="espaco">Espaço na placa</label> <span id="tamanhoTexto"></span> <meter id="espaco" min="0" max="98304" value="0"></meter></div>
-          <p class="botoes"><button id="enviar" class="forte" disabled>Enviar para a placa</button> <button id="salvar">Salvar o arquivo</button></p>
+          <p class="botoes"><button id="enviar" class="forte" disabled>Enviar para a placa</button> <button id="salvar" disabled>Salvar o arquivo</button></p>
           <p class="nota" id="porqueEnviar">Conecte a placa, na etapa 1, para enviar.</p>
           <p id="resultado" role="status"></p>
           <p class="erro" id="erroEnvio" role="alert" hidden></p>
