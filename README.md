@@ -99,6 +99,8 @@ Ela funciona no **Chrome ou no Edge de um computador**, porque só eles deixam u
 - **Pelo GitHub.** No repositório, abra **Settings, Pages**. Em **Source** escolha **Deploy from a branch**, em **Branch** escolha `main` e a pasta `/docs`, e clique em **Save**. Em um ou dois minutos a página está em `https://SEU_USUARIO.github.io/muse-devils-eye/`.
 - **Sem publicar nada.** Abra o arquivo `docs\index.html` da sua cópia com dois cliques.
 
+A página abre com um personagem de exemplo, um diabinho, só para você ver tudo funcionando. O seu avatar entra no lugar dele no passo 2.
+
 O caminho dentro dela:
 
 1. **Conectar pela USB**, com a placa pareada e mostrando "Pronto", e o Monitor Serial fechado.
@@ -109,6 +111,8 @@ O caminho dentro dela:
 Trocou de avatar no app? Capture e envie de novo: não precisa de versão nova nem de compilação. **Salvar o arquivo** guarda o avatar pronto, para outra placa ou para voltar a ele depois.
 
 As imagens ficam no seu computador e na sua placa. A página não manda nada para a internet, e nenhum avatar entra no repositório.
+
+As letras da página, Jersey 10 e Figtree, são livres (SIL Open Font License) e vão junto na pasta `docs/fontes`, com as licenças.
 
 ## Publicar uma versão nova
 
