@@ -1,0 +1,6 @@
+# A chave de assinatura e o token nunca entram no repositório.
+*.pem
+*.key
+sdkconfig.sdk_token
+/sdk/
+/saida/
