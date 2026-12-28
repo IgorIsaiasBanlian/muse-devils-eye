@@ -565,7 +565,7 @@ index ae4da805..39cf729c 100644
  
  # A generated sdkconfig from before keeps lwIP's 1440-byte MSS, whose uploads
 diff --git a/esp32/components/muse/CMakeLists.txt b/esp32/components/muse/CMakeLists.txt
-index ceedfc77..42c35569 100644
+index ceedfc77..27c80a88 100644
 --- a/esp32/components/muse/CMakeLists.txt
 +++ b/esp32/components/muse/CMakeLists.txt
 @@ -153,6 +153,14 @@ if(CONFIG_MUSE_ENABLED)
@@ -597,14 +597,15 @@ index ceedfc77..42c35569 100644
      if(CONFIG_MUSE_BOARD_WAVESHARE_S3_175C OR CONFIG_MUSE_BOARD_WAVESHARE_S3_175)
          # One driver: the 1.75 differs only in pins (its BSP's) and its PWR key.
          list(APPEND srcs "boards/board_waveshare_s3_175c.c" "boards/muse_lcd_bands.c")
-@@ -290,6 +305,16 @@ if(CONFIG_MUSE_ENABLED)
+@@ -290,6 +305,17 @@ if(CONFIG_MUSE_ENABLED)
          list(APPEND srcs "boards/board_m5stack_stackchan.c" "boards/stackchan_moves.c")
      elseif(CONFIG_MUSE_BOARD_M5STACK_CORE2)
          list(APPEND srcs "boards/board_m5stack_core2.c")
 +    elseif(CONFIG_MUSE_CARDIS)
 +        list(APPEND srcs "boards/board_ll_cardis_m.c" "boards/ll_cardis_m/cardis_ui.c"
 +                         "boards/ll_cardis_m/cardis_commands.c" "boards/ll_cardis_m/cardis_config.c"
-+                         "boards/ll_cardis_m/cardis_health_core.c" "boards/ll_cardis_m/cardis_update_core.c")
++                         "boards/ll_cardis_m/cardis_health_core.c" "boards/ll_cardis_m/cardis_update_core.c"
++                         "boards/ll_cardis_m/cardis_voice.c")
 +        if(CONFIG_MUSE_LL_CARDIS_M_VOICE)
 +            list(APPEND srcs "boards/ll_cardis_m/cardis_audio.c")
 +        endif()
@@ -615,7 +616,7 @@ index ceedfc77..42c35569 100644
          list(APPEND srcs "boards/board_fnk0104b.c")
      elseif(CONFIG_MUSE_BOARD_GUITION_JC3248W535)
 diff --git a/esp32/components/muse/Kconfig b/esp32/components/muse/Kconfig
-index 9679161b..a73dabf5 100644
+index 9679161b..783e78ca 100644
 --- a/esp32/components/muse/Kconfig
 +++ b/esp32/components/muse/Kconfig
 @@ -44,6 +44,21 @@ menu "Muse"
@@ -664,7 +665,7 @@ index 9679161b..a73dabf5 100644
          default "fnk0104b" if MUSE_BOARD_FNK0104B
          default "guition_jc3248w535" if MUSE_BOARD_GUITION_JC3248W535
          default "waveshare_s3_lcd7" if MUSE_BOARD_WAVESHARE_S3_LCD7
-@@ -573,6 +598,259 @@ menu "Muse"
+@@ -573,6 +598,273 @@ menu "Muse"
              the photo isn't kept once it has gone up. Another camera board
              adds its capture to muse_photo_note.c and to this dependency.
  
@@ -810,6 +811,20 @@ index 9679161b..a73dabf5 100644
 +        default 5 if MUSE_BOARD_LILYGO_T8_C3
 +        default 18
 +
++    # A push-to-talk microphone on a board without PSRAM, where RAM is short all the time and a note is rare: the
++    # microphone's channel and pre-roll last from a press to its note's end, and what a reply is read into from there to
++    # the turn's (muse_voice.c, muse_chat_link.c). Nothing listens between presses.
++    config MUSE_VOICE_LEAN
++        bool
++        default y if MUSE_BOARD_LILYGO_T8_C3
++
++    # What a press takes to start: with less free, Link would hold the audio back halfway through the note to keep its
++    # own 16 KB (noise_tunnel.cpp), after the person has spoken.
++    config MUSE_VOICE_LEAN_FREE_MIN
++        int
++        depends on MUSE_VOICE_LEAN
++        default 36864
++
 +    # Its clock isn't the microphone's (cardis_audio.c): two I2S controllers, and the C3 has one.
 +    config MUSE_LL_CARDIS_M_SPEAKER
 +        bool
@@ -924,7 +939,7 @@ index 9679161b..a73dabf5 100644
      config MUSE_STACKCHAN_COMMANDS
          bool "Muse moves Stack-Chan's head and lights its LEDs"
          depends on MUSE_BOARD_M5STACK_STACKCHAN && !MUSE_WASM_APPS
-@@ -736,6 +1014,18 @@ menu "Muse"
+@@ -736,6 +1028,18 @@ menu "Muse"
                  latest-reply page.
      endchoice
  
@@ -945,10 +960,10 @@ index 9679161b..a73dabf5 100644
          depends on MUSE_BOARD_GUITION_JC3248W535
 diff --git a/esp32/components/muse/boards/board_ll_cardis_m.c b/esp32/components/muse/boards/board_ll_cardis_m.c
 new file mode 100644
-index 00000000..9b091213
+index 00000000..df574547
 --- /dev/null
 +++ b/esp32/components/muse/boards/board_ll_cardis_m.c
-@@ -0,0 +1,699 @@
+@@ -0,0 +1,709 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -1019,6 +1034,7 @@ index 00000000..9b091213
 +#include "ll_cardis_m/cardis_strip.h"
 +#include "ll_cardis_m/cardis_ui.h"
 +#include "ll_cardis_m/cardis_update_core.h"
++#include "ll_cardis_m/cardis_voice.h"
 +#include "ll_cardis_m/ll_cardis_m.h"
 +#include "muse_adapter_draw.h"
 +#include "muse_board.h"
@@ -1100,6 +1116,7 @@ index 00000000..9b091213
 +    if (!s_voice) {
 +        s_board.audio_init = NULL;   /* a display-only gadget: Muse offers no voice */
 +    }
++    cardis_voice_found(s_voice);
 +    return ESP_OK;
 +}
 +
@@ -1357,16 +1374,18 @@ index 00000000..9b091213
 +/*
 + * A 5 s hold forgets the pairing and Wi-Fi, as on the other boards: the menu
 + * button always, the talk button only while holding it doesn't record a voice
-+ * note (no microphone, or not set up yet). Never a press that answers the
-+ * pairing prompt. Muse's menu and ">setup.reset" on the console do the same.
-+ * With nothing left to forget but an SDK token, it asks for another one
-+ * instead (cardis_setup.h).
++ * note (no microphone, or not set up yet; a microphone that was here before
++ * and doesn't answer isn't none: whoever holds the button there wants to
++ * talk). Never a press that answers the pairing prompt. Muse's menu and
++ * ">setup.reset" on the console do the same. With nothing left to forget but
++ * an SDK token, it asks for another one instead (cardis_setup.h).
 + */
 +static void watch_reset(bool menu_taken, bool talk_taken)
 +{
 +    static int64_t since;
 +    static bool counts, warned, token;
 +    bool talk = s_talk.pressed && !s_talk.held_at_init, menu = s_menu.pressed && !s_menu.held_at_init;
++    const bool lost = cardis_voice_mic() == CARDIS_MIC_LOST;
 +    int64_t now = esp_timer_get_time();
 +    if (!talk && !menu) {
 +        cardis_ui_hold(NULL);
@@ -1378,9 +1397,15 @@ index 00000000..9b091213
 +        since = now;
 +        token = cardis_setup_can_change();
 +        counts = muse_link_state() != MUSE_LINK_CONFIRM &&
-+                 ((menu && !menu_taken) || (talk && !talk_taken && (!s_voice || !muse_link_token_stored())));
++                 ((menu && !menu_taken) || (talk && !talk_taken && ((!s_voice && !lost) || !muse_link_token_stored())));
 +    }
 +    int64_t held_ms = (now - since) / 1000;
++    if (lost && !counts && !warned && talk && !talk_taken && held_ms >= ANSWER_HOLD_MS) {
++        warned = true;
++        muse_state_poke();
++        cardis_ui_hold(SAY("The microphone wasn't found at this start. Check its wires, then unplug the gadget and plug it in",
++                           "O microfone não foi achado nesta partida. Confira os fios, tire da USB e ligue de novo"));
++    }
 +    if (counts && !warned && held_ms >= RESET_WARN_MS) {
 +        warned = true;
 +        muse_state_poke();
@@ -1650,10 +1675,10 @@ index 00000000..9b091213
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_audio.c b/esp32/components/muse/boards/ll_cardis_m/cardis_audio.c
 new file mode 100644
-index 00000000..8df8ee94
+index 00000000..8773511b
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_audio.c
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,435 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -1687,6 +1712,7 @@ index 00000000..8df8ee94
 +#include "cardis_audio.h"
 +
 +#include <math.h>
++#include <stdio.h>
 +#include <string.h>
 +
 +#include "driver/gpio.h"
@@ -1696,6 +1722,7 @@ index 00000000..8df8ee94
 +#include "freertos/FreeRTOS.h"
 +#include "freertos/task.h"
 +
++#include "cardis_voice.h"
 +#include "ll_cardis_m.h"
 +#include "muse_audio.h"
 +
@@ -1709,6 +1736,11 @@ index 00000000..8df8ee94
 +static int s_slot;              /* the I2S slot the microphone answers in, found by the probe */
 +static int s_gain_q8 = 256;
 +static int32_t s_dc;            /* the microphone's zero level, x256 */
++#if CONFIG_MUSE_VOICE_LEAN
++#define WAKE_MS 120             /* for the microphone to answer, once its clock is back */
++static bool s_found;            /* by the probe */
++static int s_still;             /* frames in a row with nothing of a microphone's in them */
++#endif
 +#if CONFIG_MUSE_LL_CARDIS_M_SPEAKER
 +static i2s_chan_handle_t s_tx;
 +static bool s_tx_on;
@@ -1743,6 +1775,18 @@ index 00000000..8df8ee94
 +        s_rx = NULL;
 +    }
 +    return err;
++}
++
++static void mic_release(void)
++{
++    if (s_rx) {
++        i2s_channel_disable(s_rx);
++        i2s_del_channel(s_rx);
++        s_rx = NULL;
++    }
++    gpio_reset_pin(CARDIS_MIC_BCLK);
++    gpio_reset_pin(CARDIS_MIC_WS);
++    gpio_reset_pin(CARDIS_MIC_SD);
 +}
 +
 +/* What an INMP441 sends is never still, and the 8 bits after its 24 are empty. */
@@ -1788,24 +1832,116 @@ index 00000000..8df8ee94
 +        seen = now >= 0 && now == slot ? seen + 1 : now >= 0;
 +        slot = now;
 +    }
-+    i2s_channel_disable(s_rx);
 +    if (seen < 3) {
-+        i2s_del_channel(s_rx);
-+        s_rx = NULL;
-+        gpio_reset_pin(CARDIS_MIC_BCLK);
-+        gpio_reset_pin(CARDIS_MIC_WS);
-+        gpio_reset_pin(CARDIS_MIC_SD);
++        mic_release();
 +        ESP_LOGI(TAG, "no INMP441 on GPIO%d/%d/%d: a gadget without voice", CARDIS_MIC_BCLK, CARDIS_MIC_WS,
 +                 CARDIS_MIC_SD);
 +        return false;
 +    }
 +    s_slot = slot;
++#if CONFIG_MUSE_VOICE_LEAN
++    s_found = true;
++    mic_release();   /* a press sets it up again */
++#else
++    i2s_channel_disable(s_rx);
++#endif
 +    ESP_LOGI(TAG, "INMP441 found (slot %d)", slot);
 +    return true;
 +}
 +
++#if CONFIG_MUSE_UI_LANG_PT_BR
++#define T(en, pt) pt
++#else
++#define T(en, pt) en
++#endif
++
++void cardis_audio_look(char *out, size_t cap)
++{
++    if (!cardis_config()->voice) {
++        strlcpy(out, T("Voice is off in the sketch (VOZ 0).", "A voz está desligada no sketch (VOZ 0)."), cap);
++        return;
++    }
++    if (s_rx) {   /* with an amplifier the channel stays Muse's */
++        strlcpy(out, T("The microphone is in use.", "O microfone está em uso."), cap);
++        return;
++    }
++    if (mic_channel() != ESP_OK || i2s_channel_enable(s_rx) != ESP_OK) {
++        snprintf(out, cap, "%s", T("The chip's I2S didn't start.", "O I2S do chip não abriu."));
++        mic_release();
++        return;
++    }
++    int32_t frames[BLOCK * 2], any = 0, all = -1;
++    size_t got;
++    int slot = -1;
++    for (int i = 0; i < 400 * MUSE_AUDIO_RATE / 1000 / BLOCK && slot < 0; i++) {
++        if (i2s_channel_read(s_rx, frames, sizeof(frames), &got, pdMS_TO_TICKS(100)) != ESP_OK || got != sizeof(frames)) {
++            break;
++        }
++        for (int k = 0; k < BLOCK * 2; k++) {
++            any |= frames[k];
++            all &= frames[k];
++        }
++        slot = find_slot(frames, BLOCK);
++    }
++    mic_release();
++    if (slot >= 0) {
++        snprintf(out, cap, T("It answers now, in the %s slot. Unplug the gadget and plug it back in.",
++                             "Ele está respondendo agora, no canal %s. Tire a placa da USB e ligue de novo."),
++                 slot ? T("right", "direito") : T("left", "esquerdo"));
++    } else if (!any) {
++        snprintf(out, cap, T("SD (GPIO%d) stays at 0: no signal. Look at VDD on 3.3, GND, SCK on GPIO%d and WS on GPIO%d.",
++                             "SD (GPIO%d) parado em 0, sem sinal. Confira VDD no 3.3, GND, SCK no GPIO%d e WS no GPIO%d."),
++                 CARDIS_MIC_SD, CARDIS_MIC_BCLK, CARDIS_MIC_WS);
++    } else if (all == -1) {
++        snprintf(out, cap, T("SD (GPIO%d) stays at 1: it touches 3.3 V or another wire.",
++                             "SD (GPIO%d) preso em 1: está encostando no 3.3 V ou em outro fio."), CARDIS_MIC_SD);
++    } else {
++        snprintf(out, cap, T("SD (GPIO%d) moves, but not as an INMP441's: SCK and WS swapped, or a loose wire.",
++                             "SD (GPIO%d) se mexe, mas não como um INMP441: SCK e WS trocados, ou fio frouxo."), CARDIS_MIC_SD);
++    }
++}
++
 +/* The microphone alone, as Muse takes one without a codec: mono, and Muse has the gain. Its own noise is well over what
 + * the cut to 16 bits adds. */
++#if CONFIG_MUSE_VOICE_LEAN
++/* Muse has it on only while somebody talks to it, so its channel and DMA buffers, 6 KB, last as long. Its clock
++ * stopped, an INMP441 rests; it hears again 16 ms after (2^14 clocks). */
++esp_err_t cardis_mic_init(void)
++{
++    return s_found ? ESP_OK : ESP_ERR_INVALID_STATE;
++}
++
++esp_err_t cardis_mic_power(bool on)
++{
++    if (on == s_rx_on) {
++        return ESP_OK;
++    }
++    if (!on) {
++        mic_release();
++        s_rx_on = false;
++        return ESP_OK;
++    }
++    ESP_RETURN_ON_ERROR(mic_channel(), TAG, "microphone");
++    esp_err_t err = i2s_channel_enable(s_rx);
++    /* A wire that came off says nothing: said at the press, not after a note of silence. */
++    int32_t frames[BLOCK * 2];
++    size_t got;
++    int slot = -1;
++    for (int i = 0; err == ESP_OK && slot < 0 && i < WAKE_MS * MUSE_AUDIO_RATE / 1000 / BLOCK; i++) {
++        err = i2s_channel_read(s_rx, frames, sizeof(frames), &got, pdMS_TO_TICKS(100));
++        slot = err == ESP_OK ? find_slot(frames, BLOCK) : -1;
++    }
++    if (slot < 0) {
++        ESP_LOGE(TAG, "the microphone doesn't answer (%s)", err == ESP_OK ? "silent" : esp_err_to_name(err));
++        mic_release();
++        return err == ESP_OK ? ESP_ERR_NOT_FOUND : err;
++    }
++    s_slot = slot;
++    s_dc = s_still = 0;
++    s_rx_on = true;
++    return ESP_OK;
++}
++#else
 +esp_err_t cardis_mic_init(void)
 +{
 +    return s_rx ? ESP_OK : ESP_ERR_INVALID_STATE;   /* the probe set it up */
@@ -1820,10 +1956,16 @@ index 00000000..8df8ee94
 +    }
 +    return ESP_OK;
 +}
++#endif
 +
 +/* 16-bit samples, `step` apart. The gain works on all 24 bits, before they're cut. */
 +static esp_err_t read_mic(int16_t *out, int step, int frames)
 +{
++#if CONFIG_MUSE_VOICE_LEAN
++    if (!s_rx_on) {
++        return ESP_ERR_INVALID_STATE;   /* it didn't open */
++    }
++#endif
 +    while (frames > 0) {
 +        int32_t in[BLOCK * 2];
 +        int n = frames > BLOCK ? BLOCK : frames;
@@ -1831,6 +1973,14 @@ index 00000000..8df8ee94
 +        if (i2s_channel_read(s_rx, in, bytes, &got, pdMS_TO_TICKS(1000)) != ESP_OK || got != bytes) {
 +            return ESP_FAIL;
 +        }
++#if CONFIG_MUSE_VOICE_LEAN
++        /* Never still while it works: it came off in the middle of a note. */
++        s_still = find_slot(in, n) == s_slot ? 0 : s_still + n;
++        if (s_still >= MUSE_AUDIO_RATE / 2) {
++            ESP_LOGE(TAG, "the microphone stopped answering");
++            return ESP_FAIL;
++        }
++#endif
 +        for (int i = 0; i < n; i++) {
 +            int32_t v = in[i * 2 + s_slot] >> 8;             /* 24 bits */
 +            s_dc += v - (s_dc >> 8);                         /* a 10 Hz high-pass */
@@ -2114,10 +2264,10 @@ index 00000000..df62ca61
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c b/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c
 new file mode 100644
-index 00000000..5841ae58
+index 00000000..f58fceb8
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,503 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2157,6 +2307,7 @@ index 00000000..5841ae58
 +#include "cardis_strip.h"
 +#include "cardis_ui.h"
 +#include "cardis_update.h"
++#include "cardis_voice.h"
 +#include "muse_link.h"
 +#include "muse_settings.h"
 +#include "muse_wifi.h"
@@ -2170,6 +2321,7 @@ index 00000000..5841ae58
 +#define TEXT_S 20
 +#define EXPRESSION_S 20
 +#define STATUS_S 15
++#define MIC_TEST_S 10
 +
 +static cJSON *failed(const char *code, const char *message)
 +{
@@ -2412,6 +2564,7 @@ index 00000000..5841ae58
 +    cJSON_AddStringToObject(p, "version", esp_app_get_description()->version);
 +    cJSON_AddNumberToObject(p, "brightness", muse_settings_brightness());
 +    cJSON_AddBoolToObject(p, "voice", cardis_voice_ready());
++    cardis_voice_add(p);
 +    cJSON_AddBoolToObject(p, "mirrored", cardis_mirrored());
 +    add_update(p);
 +#if CONFIG_MUSE_AVATAR_SYNC
@@ -2530,6 +2683,27 @@ index 00000000..5841ae58
 +    } else if (!strcmp(line, "health.clear")) {
 +        word = "health.clear";
 +        result = cardis_command("health.reset_counters", NULL);
++    } else if (!strcmp(line, "mic")) {
++        /* Listens for a while and sends nothing; with no microphone, says what its wires carry. */
++        word = "mic";
++        cJSON *payload;
++        bool ready = cardis_voice_ready();
++        if (ready && !cardis_voice_test(MIC_TEST_S)) {
++            result = failed("busy", "a turn is on: try again after it");
++        } else {
++            result = done(&payload);
++            cardis_voice_add(payload);
++            if (ready) {
++                cJSON_AddNumberToObject(payload, "test_seconds", MIC_TEST_S);
++            }
++#if CONFIG_MUSE_LL_CARDIS_M_VOICE
++            else {
++                char what[200];
++                cardis_audio_look(what, sizeof(what));
++                cJSON_AddStringToObject(payload, "wires", what);
++            }
++#endif
++        }
 +    } else if (!strcmp(line, "panel.test")) {
 +        cardis_ui_test(15);
 +        word = "panel.test";
@@ -2599,10 +2773,10 @@ index 00000000..5841ae58
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_config.c b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
 new file mode 100644
-index 00000000..d32b3429
+index 00000000..49621973
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,295 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2857,6 +3031,30 @@ index 00000000..d32b3429
 +                 s_config.talk, s_config.menu, s_config.backlight, s_config.leds);
 +    }
 +    return &s_config;
++}
++
++/* Not a setting: nothing the owner writes. */
++bool cardis_had_mic(void)
++{
++    nvs_handle_t h;
++    int32_t v = 0;
++    if (nvs_open(CARDIS_WIRING_NS, NVS_READONLY, &h) == ESP_OK) {
++        (void)nvs_get_i32(h, "had_mic", &v);
++        nvs_close(h);
++    }
++    return v != 0;
++}
++
++void cardis_keep_mic(void)
++{
++    nvs_handle_t h;
++    if (cardis_had_mic() || nvs_open(CARDIS_WIRING_NS, NVS_READWRITE, &h) != ESP_OK) {
++        return;
++    }
++    if (nvs_set_i32(h, "had_mic", 1) == ESP_OK) {
++        (void)nvs_commit(h);
++    }
++    nvs_close(h);
 +}
 +
 +bool cardis_mirrored(void)
@@ -3777,10 +3975,10 @@ index 00000000..e4c67eb9
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
 new file mode 100644
-index 00000000..19de9676
+index 00000000..cbe07f6b
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
-@@ -0,0 +1,1360 @@
+@@ -0,0 +1,1458 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -3816,6 +4014,7 @@ index 00000000..19de9676
 +#include "cardis_health.h"
 +#include "cardis_setup.h"
 +#include "cardis_update.h"
++#include "cardis_voice.h"
 +#include "ll_cardis_m.h"
 +#define MUSE_PIXEL_OPTIONAL_CELLS
 +#include "muse_pixel.h"
@@ -3840,6 +4039,8 @@ index 00000000..19de9676
 +#define OFFLINE_MS 4000        /* a drop shorter than this isn't said */
 +#define COMMAND_DONE_MS 4000   /* a finished command stays this long */
 +#define COMMAND_LOST_MS 150000 /* one whose result never came stops counting */
++#define FAILED_MS 30000        /* why a voice note got no answer: then the clock again */
++#define NOTE_ENDS_S 5          /* the note's last seconds are counted down */
 +
 +/* The round panel, 240 px across: a header, the page in the largest comfortable rectangle, a footer, and the ring. */
 +#define RES 240
@@ -3851,6 +4052,7 @@ index 00000000..19de9676
 +#define INK 3   /* an accent on a capital rises this far above its line, and a cedilla falls below it */
 +#define RING_W 5
 +#define RING_RANGE 360
++#define METER_W 130
 +
 +#define COLOR_TEXT 0xF2EFFF
 +#define COLOR_DIM 0x8B84A8
@@ -3879,10 +4081,11 @@ index 00000000..19de9676
 +    const char *sub;      /* under the big text or the body, dim */
 +    const char *qr;       /* a QR code, black on a white page, between the title and the sub */
 +    bool colours;         /* red, green and blue, for the test */
++    bool meter;           /* the microphone's level (s_level), under the sub */
 +} page_t;
 +
 +typedef struct {
-+    lv_obj_t *box, *title, *big, *view, *body, *sub, *rgb, *qr;
++    lv_obj_t *box, *title, *big, *view, *body, *sub, *rgb, *qr, *meter, *fill;
 +    bool up;
 +    uint32_t shown;       /* a hash of what it shows, so an unchanged page draws nothing */
 +} sheet_t;
@@ -3918,6 +4121,9 @@ index 00000000..19de9676
 +
 +static EXT_RAM_BSS_ATTR char s_text[CARDIS_TEXT_MAX + 1];
 +static EXT_RAM_BSS_ATTR char s_caption[MUSE_CAPTION_MAX];
++static const cardis_voice_say_t *s_say;   /* what the caption says, where the voice path said it */
++static uint32_t s_say_at;
++static float s_level;                     /* the microphone's, 0 to 1 */
 +static unsigned s_text_screens;
 +static span_t s_text_span, s_look_span, s_status_span, s_notice_span, s_test_span;
 +static int s_look;
@@ -4056,6 +4262,12 @@ index 00000000..19de9676
 +        s.progress = muse_state_progress();
 +        return s;
 +    case MUSE_MODE_THINKING:
++        if (s_caption[0] && !s_say && s_caption[0] != '"') {   /* the answer, read here and not heard */
++            s.word = T("Answering", "Respondendo");
++            s.rgb = muse_pixel_accent(MUSE_MODE_SPEAKING);
++            s.full = true;
++            return s;
++        }
 +        s.word = T("Thinking", "Pensando");
 +        s.spin = true;
 +        return s;
@@ -4245,7 +4457,28 @@ index 00000000..19de9676
 +        lv_obj_set_style_bg_color(c, lv_color_hex(0xFF0000u >> (8 * i)), 0);
 +        lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
 +    }
++    s->meter = plain(s->box);
++    lv_obj_set_size(s->meter, METER_W, 10);
++    lv_obj_align(s->meter, LV_ALIGN_TOP_MID, 0, 168);
++    lv_obj_set_style_radius(s->meter, 5, 0);
++    lv_obj_set_style_bg_color(s->meter, lv_color_hex(COLOR_RING), 0);
++    lv_obj_set_style_bg_opa(s->meter, LV_OPA_COVER, 0);
++    s->fill = plain(s->meter);
++    lv_obj_set_size(s->fill, 0, 10);
++    lv_obj_set_style_radius(s->fill, 5, 0);
++    lv_obj_set_style_bg_opa(s->fill, LV_OPA_COVER, 0);
 +    lv_obj_add_flag(s->box, LV_OBJ_FLAG_HIDDEN);
++}
++
++/* The bar moves with every tick, the page around it only when it says something else. */
++static void meter_show(sheet_t *s, const page_t *p)
++{
++    lv_obj_set_flag(s->meter, LV_OBJ_FLAG_HIDDEN, !p->meter);
++    if (p->meter) {
++        int w = (int)(s_level * METER_W);
++        lv_obj_set_width(s->fill, w < 10 ? 10 : w);
++        lv_obj_set_style_bg_color(s->fill, lv_color_hex(s_level > 0.95f ? COLOR_FAIR : COLOR_GOOD), 0);
++    }
 +}
 +
 +static void scroll_to(void *body, int32_t y)
@@ -4594,6 +4827,17 @@ index 00000000..19de9676
 +        p->body = hold;
 +        return true;
 +    }
++    int left;
++    if (here && cardis_voice_testing(now, &s_level, &left)) {
++        p->title = T("Microphone", "Microfone");
++        p->accent = COLOR_GOOD;
++        p->body = NULL;
++        p->big = s_big;
++        snprintf(s_big, sizeof(s_big), "%d s", left);
++        p->sub = T("Speak close to it", "Fale perto dele");
++        p->meter = true;
++        return true;
++    }
 +    if (running(&s_test_span, now)) {
 +        p->title = screen == CARDIS_PANEL ? "Display 2" : "Display 1";
 +        p->colours = true;
@@ -4689,6 +4933,36 @@ index 00000000..19de9676
 +        T("Jul", "jul"), T("Aug", "ago"), T("Sep", "set"), T("Oct", "out"), T("Nov", "nov"), T("Dec", "dez"),
 +    };
 +    muse_mode_t mode = muse_state_mode(NULL);
++    if (s_say && s_say->title) {   /* why there's no answer, also while the button is still held */
++        p->title = s_say->title;
++        p->accent = COLOR_BAD;
++        p->body = s_say->network && s_wifi.state != MUSE_WIFI_CONNECTED ? CARDIS_VOICE_NO_WIFI : s_say->says;
++        return;
++    }
++    if (mode == MUSE_MODE_LISTENING && cardis_voice_counting(s_caption)) {
++        float said = muse_state_progress() * CARDIS_NOTE_S;
++        int left = (int)ceilf(CARDIS_NOTE_S - said);
++        snprintf(s_big, sizeof(s_big), "%d s", (int)said);
++        p->big = s_big;
++        p->meter = true;
++        if (left <= NOTE_ENDS_S) {
++            p->accent = COLOR_FAIR;
++            snprintf(s_sub, sizeof(s_sub), left == 1 ? T("%d s left", "Falta %d s") : T("%d s left", "Faltam %d s"), left);
++            p->sub = left > 0 ? s_sub : T("Sending", "Enviando");
++        } else {
++            p->sub = T("Let go to send", "Solte para enviar");
++        }
++        return;
++    }
++    if (s_say) {
++        p->body = s_say->says;
++        if (cardis_voice_cut()) {
++            snprintf(s_sub, sizeof(s_sub), T("%d s is the longest note: it went up to there.",
++                                             "O limite é %d s: a nota foi até aí."), CARDIS_NOTE_S);
++            p->sub = s_sub;
++        }
++        return;
++    }
 +    if (s_caption[0]) {
 +        p->body = s_caption;
 +        p->kind = BODY_LINES;
@@ -4837,6 +5111,14 @@ index 00000000..19de9676
 +        s_turn_mode = mode;
 +        s_turn_at = now;
 +    }
++    cardis_voice_tick(now, mode);
++    if (mode == MUSE_MODE_LISTENING) {
++        s_level = muse_state_level();
++    }
++    if (s_say && s_say->title && mode == MUSE_MODE_IDLE && now - s_say_at > FAILED_MS) {
++        s_say = NULL;
++        s_caption[0] = '\0';
++    }
 +    if (now - s_slow_at < SLOW_MS) {
 +        return;
 +    }
@@ -4950,6 +5232,7 @@ index 00000000..19de9676
 +            own_page(now, &p, &command);
 +        }
 +        sheet_show(&s_panel, &p);
++        meter_show(&s_panel, &p);
 +        draw_frame(now, &st, &p, &command);
 +    }
 +    /* Over the avatar only: never over a card, the menu, an image or a turn. */
@@ -4965,6 +5248,7 @@ index 00000000..19de9676
 +        }
 +        lv_obj_move_to_index(s_over.box, hold ? -1 : 0);   /* else under every overlay of Muse's */
 +        sheet_show(&s_over, &p);
++        meter_show(&s_over, &p);
 +    } else {
 +        sheet_hide(&s_over);
 +    }
@@ -5021,8 +5305,20 @@ index 00000000..19de9676
 +
 +bool cardis_ui_caption(const char *text)
 +{
++    muse_mode_t mode = muse_state_mode(NULL);
++    /* Muse takes a failure's caption down as soon as it's back in reach, which can be a second later: the panel keeps
++     * saying why for its own time (FAILED_MS), or until the next note. */
++    if (text[0] || mode != MUSE_MODE_IDLE || !s_say || !s_say->title) {
++        s_say = cardis_voice_say(text);
++        s_say_at = now_ms();
++    }
 +    strlcpy(s_caption, text, sizeof(s_caption));
 +    clean(s_caption, sizeof(s_caption));
++    if (s_say && s_say->title) {
++        cardis_voice_outcome(s_say->en);
++    } else if (!s_say && s_caption[0] && s_caption[0] != '"' && mode == MUSE_MODE_THINKING) {
++        cardis_voice_outcome(NULL);
++    }
 +    return s_panel_on;
 +}
 +
@@ -5618,12 +5914,438 @@ index 00000000..ccf64ca0
 +#ifdef __cplusplus
 +}
 +#endif
+diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_voice.c b/esp32/components/muse/boards/ll_cardis_m/cardis_voice.c
+new file mode 100644
+index 00000000..9a893908
+--- /dev/null
++++ b/esp32/components/muse/boards/ll_cardis_m/cardis_voice.c
+@@ -0,0 +1,328 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#include "cardis_voice.h"
++
++#include <math.h>
++#include <stdatomic.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "cJSON.h"
++#include "esp_heap_caps.h"
++#include "esp_log.h"
++#include "esp_timer.h"
++
++#include "ll_cardis_m.h"
++#include "muse_lang.h"
++#include "muse_text.h"
++#include "muse_voice.h"
++
++static const char *TAG = "cardis_voice";
++
++#if CONFIG_MUSE_UI_LANG_PT_BR
++#define T(en, pt) pt
++#else
++#define T(en, pt) en
++#endif
++
++static volatile cardis_mic_t s_mic;
++
++void cardis_voice_found(bool found)
++{
++    s_mic = !cardis_config()->voice ? CARDIS_MIC_OFF : found ? CARDIS_MIC_READY : cardis_had_mic() ? CARDIS_MIC_LOST : CARDIS_MIC_NONE;
++    if (found) {
++        cardis_keep_mic();
++    }
++}
++
++cardis_mic_t cardis_voice_mic(void)
++{
++    return s_mic;
++}
++
++/* ---- what a turn says ------------------------------------------------------ */
++
++#define NOT_SENT T("Not sent", "Não enviou")
++#define NO_ANSWER T("No answer", "Sem resposta")
++#define NOT_RECORDED T("Not recorded", "Não gravou")
++#define IN_THE_APP T("The answer is too long for this screen. It's in the Muse app.", \
++                     "A resposta é grande demais para esta tela. Ela está no app Muse.")
++
++static const cardis_voice_say_t SAYS[] = {
++    { "Sending voice note", NULL, T("Sending the note", "Enviando a nota"), false },
++    { "Note sent, waiting for Muse", NULL, T("The note is there. Waiting for the answer.", "Nota entregue. Esperando a resposta."), false },
++    { "Microphone error, try again", NOT_RECORDED,
++      T("The microphone didn't answer. Try again. If it goes on, look at its wires.",
++        "O microfone não respondeu. Tente de novo. Se repetir, confira os fios dele."), false },
++    { "OUT OF MEMORY", NOT_RECORDED,
++      T("Too little free memory right now. Wait a few seconds and try again.",
++        "Pouca memória livre agora. Espere alguns segundos e tente de novo."), false },
++    { "No Wi-Fi", NOT_RECORDED,
++      T("No Wi-Fi. A note goes out while you speak, so it needs the network.",
++        "Sem Wi-Fi. A nota sai enquanto você fala, então precisa da rede."), false },
++    { "Can't reach Muse", NOT_RECORDED,
++      T("Not connected to Muse yet. Wait for Ready on this screen and try again.",
++        "Ainda sem conexão com o Muse. Espere aparecer Pronto nesta tela e tente de novo."), false },
++    { "CAN'T REACH MUSE", NOT_SENT,
++      T("The connection to Muse went away. Nothing was sent. Try again in a moment.",
++        "A conexão com o Muse caiu. Nada foi enviado. Tente de novo daqui a pouco."), true },
++    { "Set up Muse first", NOT_RECORDED, T("Pair the gadget in the Muse app first.", "Primeiro pareie a placa no app Muse."), false },
++    { "CAN'T KEEP UP", NOT_SENT,
++      T("The network was too slow for the audio, so the note wasn't sent. Try again.",
++        "A rede não deu conta do áudio e a nota não foi enviada. Tente de novo."), true },
++    { "CAN'T SUBSCRIBE TO MUSE", NOT_SENT,
++      T("The connection failed at the end, so the note wasn't sent. Try again.",
++        "A conexão falhou no final e a nota não foi enviada. Tente de novo."), true },
++    { "MUSE DIDN'T TAKE IT", NOT_SENT,
++      T("Muse refused the note. Try a shorter one.", "O Muse recusou a nota. Tente uma mais curta."), false },
++    { "LOST CONNECTION TO MUSE", NO_ANSWER,
++      T("The connection dropped before the answer. Look in the Muse app; if the note isn't there, record it again.",
++        "A conexão caiu antes da resposta. Veja no app Muse. Se a nota não estiver lá, grave de novo."), true },
++    { "NO REPLY FROM MUSE", NO_ANSWER,
++      T("The note was sent, but no answer came in a minute. Look in the Muse app.",
++        "A nota foi enviada, mas a resposta não veio em um minuto. Veja no app Muse."), false },
++    { "REPLY TOO LONG", NO_ANSWER, IN_THE_APP, false },
++    { "REPLY TOO LONG: SEE MUSE APP", NO_ANSWER, IN_THE_APP, false },
++    { "REPLY BUFFER LIMIT - TRY AGAIN", NO_ANSWER,
++      T("Too many messages came at once. The answer is in the Muse app.",
++        "Chegaram mensagens demais de uma vez. A resposta está no app Muse."), false },
++    { "MUSE REPLY ACCESS DENIED (403)", NO_ANSWER,
++      T("Muse doesn't let the gadget read the answer (403). It's in the app.",
++        "O Muse não deixou a placa ler a resposta (403). Ela está no app."), false },
++    { "MUSE REPLY AUTH REQUIRED (401)", NO_ANSWER,
++      T("Muse asks the gadget to pair again (401). The answer is in the app.",
++        "O Muse pede para parear a placa de novo (401). A resposta está no app."), false },
++};
++
++const cardis_voice_say_t *cardis_voice_say(const char *caption)
++{
++    if (!caption[0]) {
++        return NULL;
++    }
++    for (size_t i = 0; i < sizeof(SAYS) / sizeof(SAYS[0]); i++) {
++        /* As Muse's UI hands it on: in the screen's language, and in sentence case. */
++        char said[64];
++        strlcpy(said, muse_lang_message(SAYS[i].en), sizeof(said));
++        if (!strcmp(caption, said)) {
++            return &SAYS[i];
++        }
++        muse_text_sentence_case(said);
++        if (!strcmp(caption, said)) {
++            return &SAYS[i];
++        }
++    }
++    return NULL;
++}
++
++bool cardis_voice_counting(const char *caption)
++{
++    return caption[strspn(caption, " 0123456789.,s")] == '\0';
++}
++
++/* ---- what a note cost ------------------------------------------------------ */
++
++typedef struct {
++    float seconds;
++    unsigned before, recording, waiting, after;   /* internal RAM free; the middle two at their least */
++    bool cut;
++    const char *why;                              /* NULL: answered */
++} note_t;
++
++static struct {
++    enum { REST, RECORDING, WAITING, OVER } at;
++    uint32_t since;
++    note_t note;
++} s_turn;
++static unsigned s_rest_free[4]; /* between turns, a quarter second apart: a turn shows here only once its button has been held */
++static uint32_t s_rest_at;
++static note_t s_last;           /* written whole, and read by a command's task: a torn read is a wrong number once */
++static bool s_noted;
++static const char NEVER_ANSWERED[] = "stopped";
++
++static unsigned free_now(void)
++{
++    return (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
++}
++
++static void least(unsigned *to, unsigned now)
++{
++    if (!*to || now < *to) {
++        *to = now;
++    }
++}
++
++void cardis_voice_outcome(const char *why)
++{
++    if (s_turn.at == RECORDING || s_turn.at == WAITING) {
++        s_turn.note.why = why;
++    }
++}
++
++bool cardis_voice_cut(void)
++{
++    return s_turn.at == WAITING && s_turn.note.cut;
++}
++
++static void over(unsigned after)
++{
++    s_turn.at = REST;
++    s_turn.note.after = after;
++    s_last = s_turn.note;
++    s_noted = true;
++    ESP_LOGI(TAG, "note of %.1f s%s, %s; free RAM %u before, %u at least while recording, %u until the answer, %u after",
++             (double)s_last.seconds, s_last.cut ? " (the longest there is)" : "", s_last.why ? s_last.why : "answered",
++             s_last.before, s_last.recording, s_last.waiting, s_last.after);
++}
++
++static void follow(uint32_t now, muse_mode_t mode)
++{
++    unsigned heap = free_now();
++    if (mode == MUSE_MODE_LISTENING && s_turn.at != RECORDING) {
++        if (s_turn.at != REST) {
++            over(heap);   /* another note over its answer */
++        }
++        s_turn.note = (note_t){ .before = s_rest_free[3] ? s_rest_free[3] : heap, .why = NEVER_ANSWERED };
++        s_turn.at = RECORDING;
++    }
++    if (s_turn.at == RECORDING) {
++        if (mode == MUSE_MODE_LISTENING) {
++            float p = muse_state_progress();
++            if (p * CARDIS_NOTE_S > s_turn.note.seconds) {
++                s_turn.note.seconds = p * CARDIS_NOTE_S;
++            }
++            least(&s_turn.note.recording, heap);
++            return;
++        }
++        s_turn.note.cut = s_turn.note.seconds > CARDIS_NOTE_S - 0.1f;
++        s_turn.at = WAITING;
++    }
++    if (s_turn.at == WAITING) {
++        if (mode == MUSE_MODE_THINKING || mode == MUSE_MODE_SPEAKING) {
++            least(&s_turn.note.waiting, heap);
++            return;
++        }
++        s_turn.at = OVER;
++        s_turn.since = now;
++    }
++    if (s_turn.at == OVER) {
++        if (now - s_turn.since < 1000) {
++            return;
++        }
++        over(heap);
++    }
++    if (now - s_rest_at >= 250) {
++        s_rest_at = now;
++        memmove(&s_rest_free[1], &s_rest_free[0], sizeof(s_rest_free) - sizeof(s_rest_free[0]));
++        s_rest_free[0] = heap;
++    }
++}
++
++/* ---- the microphone's test ------------------------------------------------- */
++
++static atomic_uint s_test_until;     /* in ms; 0: no test */
++static float s_test_db = -100, s_test_low, s_test_high;
++static uint32_t s_test_line, s_test_from;
++
++bool cardis_voice_test(int seconds)
++{
++    if (s_mic != CARDIS_MIC_READY || muse_state_mode(NULL) != MUSE_MODE_IDLE) {
++        return false;
++    }
++    atomic_store(&s_test_until, ((uint32_t)(esp_timer_get_time() / 1000) + (uint32_t)seconds * 1000) | 1);
++    return true;
++}
++
++bool cardis_voice_testing(uint32_t now, float *level, int *left_s)
++{
++    uint32_t until = atomic_load(&s_test_until);
++    if (!until || !s_test_from) {
++        return false;
++    }
++    float l = (s_test_db + 60.f) / 50.f;
++    *level = l < 0 ? 0 : l > 1 ? 1 : l;
++    *left_s = (int32_t)(until - now) > 0 ? (int)((until - now + 999) / 1000) : 0;
++    return true;
++}
++
++/* The level twice a second, and at the end what it says about the wiring. */
++static void test(uint32_t now, muse_mode_t mode)
++{
++    uint32_t until = atomic_load(&s_test_until);
++    if (!until) {
++        return;
++    }
++    if (!s_test_from) {
++        s_test_from = s_test_line = now | 1;
++        s_test_low = 0;
++        s_test_high = s_test_db = -100;
++        muse_voice_set_monitor(true);
++        return;
++    }
++    s_test_db = muse_voice_monitor_db();
++    bool heard = s_test_db > -99.f && now - s_test_from > 600;   /* the microphone's own start settles first */
++    if (heard) {
++        s_test_low = fminf(s_test_low, s_test_db);
++        s_test_high = fmaxf(s_test_high, s_test_db);
++    }
++    if (now - s_test_line >= 500) {
++        s_test_line = now;
++        int bars = (int)((s_test_db + 60.f) / 2.5f);
++        printf("@mic %4d dB %.*s\n", (int)s_test_db, bars < 0 ? 0 : bars > 24 ? 24 : bars, "########################");
++        fflush(stdout);
++    }
++    if ((int32_t)(now - until) < 0 && mode == MUSE_MODE_IDLE) {
++        return;
++    }
++    muse_voice_set_monitor(false);
++    atomic_store(&s_test_until, 0);
++    s_test_from = 0;
++    bool none = s_test_high < -99.f;
++    printf("@mic %s: %s %d dB, %s %d dB. %s\n", T("done", "fim"), T("quietest", "mais baixo"), none ? -100 : (int)s_test_low,
++           T("loudest", "mais alto"), (int)s_test_high,
++           none                              ? T("It didn't answer: look at its wires.", "Não respondeu: confira os fios.")
++           : s_test_high - s_test_low >= 12 ? T("It hears you.", "Está captando a sua voz.")
++                                             : T("Hardly any change: speak close to it, by its hole.",
++                                                 "Quase não variou: fale bem perto, do lado do furinho."));
++    fflush(stdout);
++}
++
++void cardis_voice_tick(uint32_t now, muse_mode_t mode)
++{
++    follow(now, mode);
++    test(now, mode);
++}
++
++/* ---- for Muse -------------------------------------------------------------- */
++
++void cardis_voice_add(cJSON *to)
++{
++    static const char *const MIC[] = {
++        [CARDIS_MIC_OFF] = "off", [CARDIS_MIC_NONE] = "not_found", [CARDIS_MIC_LOST] = "stopped_answering", [CARDIS_MIC_READY] = "ready",
++    };
++    cJSON_AddStringToObject(to, "microphone", MIC[s_mic]);
++    if (!s_noted) {
++        return;
++    }
++    note_t n = s_last;
++    cJSON *o = cJSON_AddObjectToObject(to, "last_note");
++    cJSON_AddNumberToObject(o, "seconds", round((double)n.seconds * 10) / 10);
++    cJSON_AddBoolToObject(o, "cut_at_limit", n.cut);
++    cJSON_AddStringToObject(o, "result", n.why ? n.why : "answered");
++    cJSON_AddNumberToObject(o, "free_before", n.before);
++    cJSON_AddNumberToObject(o, "free_recording", n.recording);
++    cJSON_AddNumberToObject(o, "free_waiting", n.waiting);
++    cJSON_AddNumberToObject(o, "free_after", n.after);
++}
+diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_voice.h b/esp32/components/muse/boards/ll_cardis_m/cardis_voice.h
+new file mode 100644
+index 00000000..eab2cae6
+--- /dev/null
++++ b/esp32/components/muse/boards/ll_cardis_m/cardis_voice.h
+@@ -0,0 +1,86 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++#include "muse_state.h"
++#include "sdkconfig.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/*
++ * A voice note as somebody at the gadget lives it: whether there's a
++ * microphone, what a turn's captions say, how much of the note is left, the
++ * microphone's test, and what the last note cost in RAM.
++ */
++
++#define CARDIS_NOTE_S 15   /* the longest note: MAX_SECS in muse_voice.c, on every board */
++
++typedef enum {
++    CARDIS_MIC_OFF,        /* this unit's settings have no voice */
++    CARDIS_MIC_NONE,       /* never one here */
++    CARDIS_MIC_LOST,       /* there was one, and at this start it didn't answer */
++    CARDIS_MIC_READY,
++} cardis_mic_t;
++
++/* What the probe at boot found; a microphone once found is remembered (cardis_config.c). */
++void cardis_voice_found(bool found);
++cardis_mic_t cardis_voice_mic(void);
++
++/* What a caption of Muse's voice path says here, in a sentence. NULL: none of them (a reply, say). */
++typedef struct {
++    const char *en;        /* as muse_voice.c and muse_chat_link.c say it */
++    const char *title;     /* why there's no answer; NULL: nothing went wrong */
++    const char *says;
++    bool network;          /* the network's fault: without Wi-Fi, CARDIS_VOICE_NO_WIFI says it better */
++} cardis_voice_say_t;
++#if CONFIG_MUSE_UI_LANG_PT_BR
++#define CARDIS_VOICE_NO_WIFI "O Wi-Fi caiu no meio da nota. Tente de novo quando ele voltar."
++#else
++#define CARDIS_VOICE_NO_WIFI "Wi-Fi went down in the middle of the note. Try again once it's back."
++#endif
++const cardis_voice_say_t *cardis_voice_say(const char *caption);
++/* The caption is the recording's seconds, or nothing. */
++bool cardis_voice_counting(const char *caption);
++
++/* From LVGL's tick: follows a turn, and a test. */
++void cardis_voice_tick(uint32_t now, muse_mode_t mode);
++/* How the turn went, from its captions: NULL, answered. */
++void cardis_voice_outcome(const char *why);
++/* The last note ran into CARDIS_NOTE_S. */
++bool cardis_voice_cut(void);
++
++/* Listens for seconds, on the panel and in the log, and sends nothing. False: no microphone, or a turn is on. */
++bool cardis_voice_test(int seconds);
++bool cardis_voice_testing(uint32_t now, float *level, int *left_s);
++
++/* What the microphone's three wires carry right now, in words for whoever soldered them (cardis_audio.c). For a gadget
++ * that found none. */
++void cardis_audio_look(char *out, size_t cap);
++
++/* Whether there's a microphone, and how the last note went. */
++struct cJSON;
++void cardis_voice_add(struct cJSON *to);
++
++#ifdef __cplusplus
++}
++#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
 new file mode 100644
-index 00000000..facfd0d4
+index 00000000..ba7b0526
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,183 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -5784,6 +6506,9 @@ index 00000000..facfd0d4
 +
 +/* The microphone was found at boot. */
 +bool cardis_voice_ready(void);
++/* One was found here once: from then on a held button means to talk (cardis_voice.h). */
++bool cardis_had_mic(void);
++void cardis_keep_mic(void);
 +
 +/* Both displays on one chip select, as the board is sold. Setting it is for the next start. */
 +bool cardis_mirrored(void);
@@ -18987,6 +19712,201 @@ index 4d02d04d..fe975ec8 100644
      /* How far the device is turned clockwise, in quarters (0-3), once at boot
       * with the display lock held, before the UI is built: the board turns the
       * picture back to upright, with touch, its rim hints and its keys' names.
+diff --git a/esp32/components/muse/muse_chat_link.c b/esp32/components/muse/muse_chat_link.c
+index 18f04f35..e6551cae 100644
+--- a/esp32/components/muse/muse_chat_link.c
++++ b/esp32/components/muse/muse_chat_link.c
+@@ -106,21 +106,58 @@ static SemaphoreHandle_t s_rx_lock;
+ static rx_t s_rx[RX_COUNT];
+ static int64_t s_stream[RX_COUNT];      /* open request per slot, 0 none */
+ static QueueHandle_t s_events;
++#define LINK_IDS 8
++#define LINK_QUEUED (LINK_IDS + 2)   /* the ones shown, and the two finals that can wait to be */
++#if CONFIG_MUSE_VOICE_LEAN
++/* What a reply needs, 14 KB, on the heap from the note's end (the microphone's buffers are gone by then) to the
++ * turn's: at rest the gadget has it. Two pieces, for a heap in pieces. There or not there under s_rx_lock; what each
++ * member is stands at its static below. */
++static struct {
++    row_t row, delta, pending[2], finals[2];
++} *s_rows;
++static struct {
++    char queued[LINK_QUEUED][80], gone[LINK_IDS][80], finals[LINK_QUEUED][80], retract[LINK_IDS][80];
++    char retract_ids[LINK_IDS][80], owned[LINK_IDS][80];
++    muse_chat_rejected_t rejected;
++    struct {
++        char msg[80], reply_to[80];
++    } named[LINK_IDS];
++} *s_ids;
++#define s_row (s_rows->row)
++#define s_delta (s_rows->delta)
++#define s_pending (s_rows->pending)
++#define s_queued (s_ids->queued)
++#define s_gone (s_ids->gone)
++#define s_finals (s_ids->finals)
++#define s_retract (s_ids->retract)
++#define s_owned (s_ids->owned)
++#define s_rejected (s_ids->rejected)
++#define s_named (s_ids->named)
++#define REPLY_ROOM (s_rows != NULL)
++#else
++#define REPLY_ROOM true
++#endif
+ /* Subscription callback state, always under s_rx_lock. Keep the two newest
+  * completed messages until the voice task drains them, including before ACK. */
++#if !CONFIG_MUSE_VOICE_LEAN
+ static row_t s_row, s_delta, s_pending[2];
++#endif
+ static unsigned s_pending_count;
+ /* Receive side, under s_rx_lock: the latest messages whose text went to the voice task and wasn't taken back since
+  * (it shows the same latest LINK_IDS, so an emptied row of any it shows is passed on), and the latest emptied on
+  * purpose and not given text since (their pieces don't count). */
+-#define LINK_IDS 8
+-#define LINK_QUEUED (LINK_IDS + 2)   /* the ones shown, and the two finals that can wait to be */
++#if !CONFIG_MUSE_VOICE_LEAN
+ static char s_queued[LINK_QUEUED][80], s_gone[LINK_IDS][80];
++#endif
+ /* The latest messages whose final went to the voice task, a widget-only one too (s_queued has only those with text):
+  * their late pieces don't count, and one waiting goes if its row then names another request or is emptied. */
++#if !CONFIG_MUSE_VOICE_LEAN
+ static char s_finals[LINK_QUEUED][80];
++#endif
+ /* Take-backs waiting for the voice task, apart from the finals' queue so none is pushed out by others. */
++#if !CONFIG_MUSE_VOICE_LEAN
+ static char s_retract[LINK_IDS][80];
++#endif
+ static unsigned s_retract_count;
+ /* A final taken for the note's named another request this turn: when the voice task has nothing of the reply shown nor
+  * any final of it left (answered()), whenever it looks, the turn waits on for its answer. Kept until the turn ends,
+@@ -167,15 +204,19 @@ static bool s_early_evicted, s_skipped_big;
+  * be its answer. */
+ static char s_user_row[80];
+ static char s_note_id[80], s_parent_id[80]; /* ACK IDs shared under s_rx_lock */
++#if !CONFIG_MUSE_VOICE_LEAN
+ static muse_chat_rejected_t s_rejected;   /* under s_rx_lock */
++#endif
+ /* The last replies naming no request taken for another message's: so are their pieces. */
+ static char s_declined[4][80];
+ static unsigned s_declines;
+ /* The last reply rows that named a request, as many as are shown: a later event of the same message naming none
+  * names it too. */
++#if !CONFIG_MUSE_VOICE_LEAN
+ static struct {
+     char msg[80], reply_to[80];
+ } s_named[LINK_IDS];
++#endif
+ static unsigned s_nameds;
+ /* Streams a newer one replaced, with the request each named and the user row each followed: their later pieces keep
+  * them, and the ACK judges the ones naming no request too. */
+@@ -194,7 +235,9 @@ static bool declined(const char *msg)
+ 
+ /* The last replies taken for the note, as many as are shown: a later row of one naming no request is still ours (its
+  * withdrawal too). */
++#if !CONFIG_MUSE_VOICE_LEAN
+ static char s_owned[LINK_IDS][80];
++#endif
+ 
+ static bool owned(const char *msg)
+ {
+@@ -970,14 +1013,16 @@ static void rx_clear(rx_t *rx)
+         s_user_row[0] = 0;
+         s_note_id[0] = s_parent_id[0] = 0;
+         memset(s_declined, 0, sizeof(s_declined));
+-        memset(s_owned, 0, sizeof(s_owned));
+-        memset(s_named, 0, sizeof(s_named));
+         memset(s_displaced, 0, sizeof(s_displaced));
+-        memset(&s_rejected, 0, sizeof(s_rejected));
+-        memset(&s_delta, 0, sizeof(s_delta));
+-        memset(s_queued, 0, sizeof(s_queued));
+-        memset(s_finals, 0, sizeof(s_finals));
+-        memset(s_gone, 0, sizeof(s_gone));
++        if (REPLY_ROOM) {
++            memset(s_owned, 0, sizeof(s_owned));
++            memset(s_named, 0, sizeof(s_named));
++            memset(&s_rejected, 0, sizeof(s_rejected));
++            memset(&s_delta, 0, sizeof(s_delta));
++            memset(s_queued, 0, sizeof(s_queued));
++            memset(s_finals, 0, sizeof(s_finals));
++            memset(s_gone, 0, sizeof(s_gone));
++        }
+         s_retract_count = 0;
+         s_unreplied = false;
+     }
+@@ -1059,10 +1104,36 @@ static void emit(muse_chat_ev_t type, const char *text)
+     xQueueSend(s_events, &ev, 0);
+ }
+ 
++#if CONFIG_MUSE_VOICE_LEAN
++/* What the reply is read into comes and goes with it. False: no room for it. */
++static bool reply_room(bool on)
++{
++    __typeof__(s_rows) rows = on ? calloc(1, sizeof(*rows)) : NULL;
++    __typeof__(s_ids) ids = on ? calloc(1, sizeof(*ids)) : NULL;
++    if (on && (!rows || !ids)) {
++        free(rows);
++        free(ids);
++        return false;
++    }
++    xSemaphoreTake(s_rx_lock, portMAX_DELAY);
++    __typeof__(s_rows) old_rows = s_rows;
++    __typeof__(s_ids) old_ids = s_ids;
++    s_rows = rows;
++    s_ids = ids;
++    xSemaphoreGive(s_rx_lock);
++    free(old_rows);
++    free(old_ids);
++    return true;
++}
++#endif
++
+ static void end_turn(void)
+ {
+     drop(RX_NOTE);
+     drop(RX_SUB);
++#if CONFIG_MUSE_VOICE_LEAN
++    reply_room(false);   /* no request of it is open: nothing more comes */
++#endif
+     free(s_turn.stage);
+     free(s_turn.chunk);
+     s_turn.stage = NULL;
+@@ -1298,7 +1369,11 @@ static void on_row(row_t *r)
+             id_remove(s_queued, r->msg);
+             xSemaphoreGive(s_rx_lock);
+         }
++#if CONFIG_MUSE_CARDIS   /* its log is what its owner pastes to ask for help: nothing of the conversation in it */
++        ESP_LOGI(TAG, "reply after %.2fs: %u bytes", (esp_timer_get_time() - s_turn.t_end) / 1e6, (unsigned)strlen(r->text));
++#else
+         ESP_LOGI(TAG, "reply after %.2fs: %.80s", (esp_timer_get_time() - s_turn.t_end) / 1e6, r->text);
++#endif
+         if (!s_turn.replied || s_turn.quiet) {
+             s_turn.t_show = esp_timer_get_time();   /* the reading clock starts at the first text shown */
+         }
+@@ -1374,8 +1449,13 @@ static void pump(void)
+          * there's nothing left to take, every final taken has been shown or dropped, and under the same lock: after a
+          * final that turned out another request's, a reply with nothing of it shown and no final of it left was never
+          * answered, and the turn waits again. */
++#if CONFIG_MUSE_VOICE_LEAN
++        char (*const retract_ids)[80] = s_ids->retract_ids;
++        row_t *const finals = s_rows->finals;
++#else
+         static char retract_ids[LINK_IDS][80];   /* voice task only */
+         static row_t finals[2];   /* avoid a large stack frame */
++#endif
+         for (;;) {
+             xSemaphoreTake(s_rx_lock, portMAX_DELAY);
+             unsigned retracts = s_retract_count, count = s_pending_count;
+@@ -1546,6 +1626,12 @@ void muse_chat_turn_end(void)
+     if (guard_says_no()) {
+         return;
+     }
++#if CONFIG_MUSE_VOICE_LEAN
++    if (!reply_room(true)) {
++        fail("OUT OF MEMORY");
++        return;
++    }
++#endif
+     /* Subscribe only after recording: keep inbound reply traffic out of the
+      * real-time audio upload. Queue it before the note's final body chunk. */
+     if (!request(RX_SUB, "POST", "/chat/subscribe", true, false)
 diff --git a/esp32/components/muse/muse_flash_avatar.c b/esp32/components/muse/muse_flash_avatar.c
 new file mode 100644
 index 00000000..18980c79
@@ -20725,7 +21645,7 @@ index 5f5b15d0..eab74c66 100644
      if (render_builtin && (!muse_board->epaper || mode != s_last_epaper_pose)) {
          muse_pixel_render(&pose);
 diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voice.c
-index 9011f2f2..ccf869b0 100644
+index 9011f2f2..c7ca76c6 100644
 --- a/esp32/components/muse/muse_voice.c
 +++ b/esp32/components/muse/muse_voice.c
 @@ -285,7 +285,8 @@ const char *muse_voice_where(uint32_t *ms)
@@ -20738,6 +21658,175 @@ index 9011f2f2..ccf869b0 100644
  #define PRE_CHUNKS 18                                  /* 360 ms (>= HOLD_MS + 100 ms), ADPCM */
  #else
  #define PRE_CHUNKS 20                                  /* 400 ms (>= HOLD_MS + 100 ms, <= 1 s) */
+@@ -650,6 +651,13 @@ typedef struct {
+ #endif
+ } pre_chunk_t;
+ 
++#if CONFIG_MUSE_VOICE_LEAN
++#define MIC_ON_PRESS 1
++#define VOICE_STACK 4096   /* 2 KB of it used by a whole turn: no speaker, no calls, no saved notes */
++#else
++#define MIC_ON_PRESS 0
++#define VOICE_STACK 6144
++#endif
+ static pre_chunk_t *s_pre;   /* PRE_CAP_CHUNKS, a ring */
+ static size_t s_pre_next, s_pre_fill;
+ #if MUSE_LOW_MEM
+@@ -728,6 +736,42 @@ static void pre_put(void)
+     s_pre_fill = s_pre_fill < PRE_CAP_CHUNKS ? s_pre_fill + 1 : PRE_CAP_CHUNKS;
+ }
+ 
++#if CONFIG_MUSE_VOICE_LEAN
++/*
++ * The microphone, with its buffers and the pre-roll's, only while somebody
++ * listens to it: from a press to its note's end (or for the mic meter). At
++ * rest its clock stands still and the RAM is the gadget's. False: no room for
++ * them, or the mic didn't start; nothing is open then.
++ */
++static bool mic_open(bool on)
++{
++    if (on == (s_pre != NULL)) {
++        return true;
++    }
++    if (on) {
++        size_t free_now = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
++        if (free_now < CONFIG_MUSE_VOICE_LEAN_FREE_MIN) {
++            ESP_LOGW(TAG, "microphone: only %u bytes free, a note needs %d", (unsigned)free_now,
++                     CONFIG_MUSE_VOICE_LEAN_FREE_MIN);
++            return false;
++        }
++        s_pre = heap_caps_malloc(PRE_CAP_CHUNKS * sizeof(pre_chunk_t), MUSE_BIG_CAPS);
++        if (s_pre) {
++            muse_audio_power(true);
++            /* The first read is the mic waking to its clock. */
++            if (muse_audio_read(s_chunk, MUSE_AUDIO_CHUNK) == ESP_OK) {
++                return true;
++            }
++        }
++    }
++    muse_audio_power(false);
++    free(s_pre);
++    s_pre = NULL;
++    s_pre_next = s_pre_fill = 0;
++    return !on;
++}
++#endif
++
+ /* One 20 ms read: the settings mic meter, and with keep (a press is held,
+  * the mic ring on) the pre-roll. Idle reads keep nothing: the gadget never
+  * holds audio from before a press, when its ring was off (the ring
+@@ -1341,6 +1385,9 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
+                 }
+             }
+         }
++#if CONFIG_MUSE_VOICE_LEAN
++        if (!ok) break;   /* nobody takes the rest: the mic closes now, not at the release */
++#endif
+         n += MUSE_AUDIO_CHUNK;
+         bool tick = n % (MUSE_AUDIO_CHUNK * 5) == 0;
+         if (tick && s_rec && !s_live && !gave_up && !s_held_count && muse_chat_ready() && rec_owner_current()) {
+@@ -1695,7 +1742,11 @@ static void set_resting(bool rest)
+     }
+     s_resting = rest;
+     AT(rest ? "codecs off (rest)" : "codecs on (awake)");
++#if CONFIG_MUSE_VOICE_LEAN
++    if (rest) mic_open(false);   /* else a press opens it */
++#else
+     muse_audio_power(!rest);
++#endif
+     AT("voice session rest");
+     muse_chat_set_resting(rest);
+     if (rest) {
+@@ -3488,7 +3539,11 @@ static void voice_task(void *arg)
+ {
+     bool pending_down = false;
+     AT("self-test");
++#if CONFIG_MUSE_VOICE_LEAN
++    muse_audio_power(false);   /* the board found its mic at boot: closed until a press */
++#else
+     muse_audio_selftest();
++#endif
+     for (;;) {
+         bool wake = false;
+         AT("loop top");
+@@ -3684,7 +3739,16 @@ static void voice_task(void *arg)
+                 continue;
+             }
+             /* The 20 ms read paces this loop. */
++#if CONFIG_MUSE_VOICE_LEAN
++            if (s_monitor && mic_open(true)) {
++                idle_capture(false);
++            } else {
++                mic_open(false);
++                xQueuePeek(s_queue, &next, pdMS_TO_TICKS(100));   /* nothing to listen to: a press ends the wait */
++            }
++#else
+             idle_capture(false);
++#endif
+ #if CONFIG_MUSE_REALTIME_VOICE
+             if (s_call_kept) {
+                 ev = s_call_req;   /* a call asked for while something else ran */
+@@ -3761,6 +3825,15 @@ static void voice_task(void *arg)
+             wake = ev.wake;
+             synthetic = ev_synthetic(&ev);
+         }
++#if CONFIG_MUSE_VOICE_LEAN
++        if (!mic_open(true)) {
++            pending_down = false;
++            muse_input_clear_call_pending(s_press_mark);
++            go_idle(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < CONFIG_MUSE_VOICE_LEAN_FREE_MIN ? "OUT OF MEMORY"
++                    : "Microphone error, try again");
++            continue;
++        }
++#endif
+         s_barge_owed = true;   /* this press is being decided: its touch-down's pause is ours to end */
+         sounds_drop_for_press();
+         bool ptt = muse_voice_ptt_enabled();
+@@ -3954,6 +4027,9 @@ static void voice_task(void *arg)
+         muse_wakeword_set_ptt_turn(false);
+         note_toggled(false);
+         pending_down = false;
++#if CONFIG_MUSE_VOICE_LEAN
++        mic_open(false);   /* its RAM is the reply's now (muse_chat_link.c) */
++#endif
+         if (held < MIN_HELD_FRAMES && !gated) {
+             /* Only a press that interrupted a reply gets here undecided: it's
+              * judged by what it held before its release. */
+@@ -3982,6 +4058,14 @@ static void voice_task(void *arg)
+             go_idle(why);   /* Muse failed it while recording */
+             continue;
+         }
++#if CONFIG_MUSE_VOICE_LEAN
++        if (s_capture_failed) {   /* the mic stopped answering: half a note isn't sent as one */
++            muse_chat_turn_cancel();
++            pre_reset();
++            go_idle("Microphone error, try again");
++            continue;
++        }
++#endif
+         AT("note's reply (Wi-Fi)");
+         pending_down = finish_note();
+ #if CONFIG_MUSE_REALTIME_VOICE
+@@ -4015,15 +4099,17 @@ void muse_voice_seed_preroll(const int16_t *pcm, size_t frames)
+ esp_err_t muse_voice_start(QueueHandle_t queue)
+ {
+     s_queue = queue;
++#if !CONFIG_MUSE_VOICE_LEAN   /* else it comes with a press (mic_open) */
+     s_pre = heap_caps_malloc(PRE_CAP_CHUNKS * sizeof(pre_chunk_t), MUSE_BIG_CAPS);
+-    if (!s_pre || muse_audio_init(muse_settings_volume(), muse_settings_mic_gain()) != ESP_OK) {
++#endif
++    if ((!s_pre && !MIC_ON_PRESS) || muse_audio_init(muse_settings_volume(), muse_settings_mic_gain()) != ESP_OK) {
+         muse_state_set_mode(MUSE_MODE_ERROR);
+         muse_state_set_caption("Audio didn't start");
+         return ESP_FAIL;
+     }
+     /* Stack in PSRAM if there is any (this task never writes flash) to spare internal RAM for Wi-Fi/BLE;
+      * a musegadgets BLE build with Opus adds its encoder's (mg_voice.h). */
+-    if (xTaskCreatePinnedToCoreWithCaps(voice_task, "muse_voice", 6144 + MG_VOICE_ENCODER_STACK, NULL, 6, &s_voice_task,
++    if (xTaskCreatePinnedToCoreWithCaps(voice_task, "muse_voice", VOICE_STACK + MG_VOICE_ENCODER_STACK, NULL, 6, &s_voice_task,
+                                         MUSE_AUDIO_CORE, MUSE_BIG_CAPS) != pdPASS) {
+         /* Without the task nothing would ever rest the codecs, which
+          * muse_audio_init() left open: on the Watcher that's ~33 mA. */
 diff --git a/esp32/devices/README.md b/esp32/devices/README.md
 index 6c57f31b..7d4d7b99 100644
 --- a/esp32/devices/README.md
@@ -20796,10 +21885,10 @@ index 6c57f31b..7d4d7b99 100644
  | FoloToy AI Passport | `esp32c3` | [`devices/sdkconfig.muse`](sdkconfig.muse), [`devices/sdkconfig.muse-ai-passport`](sdkconfig.muse-ai-passport) | `tools/muse/board.sh build ai-passport` |
 diff --git a/esp32/devices/guides/lilygo-t8-c3.md b/esp32/devices/guides/lilygo-t8-c3.md
 new file mode 100644
-index 00000000..c08e445a
+index 00000000..a0132474
 --- /dev/null
 +++ b/esp32/devices/guides/lilygo-t8-c3.md
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,63 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -20819,7 +21908,7 @@ index 00000000..c08e445a
 +
 +An ESP32-C3 board (LILYGO T8-C3 or Super Mini) with two small round displays:
 +the avatar, and a panel with the time, Wi-Fi and what Muse does and answers.
-+No touch screen or speaker. `voice` in `panel.status`: it has a microphone.
++No touch screen or speaker. `microphone` in `panel.status`: `ready`, or not.
 +
 +## What it can do
 +
@@ -20827,11 +21916,12 @@ index 00000000..c08e445a
 +  normally: accents, ° º ª, arrows and one-color ☀ ⛅ ☁ 🌧 ⛈ ❄ 🌫 💨 🌙 ☔ ⚡ 💧
 +  🌡 ✓ ✗ ⚠ ★ ❤ ⏰ 📅 🔔 show. Other emoji don't.
 +- `avatar.set_expression`: a look for a while, to react without words.
-+- `panel.set_brightness`: both displays; kept.
++- `panel.set_brightness`: both; kept.
 +- `panel.status`: connection, memory, uptime.
 +- `update.check`: the gadget restarts to look, away for half a minute.
 +  Installing waits for a press on it, or 3 am.
-+- With voice, holding the button records a note; the reply is text.
++- Voice: holding the button records up to 15 s and sends it; answer in a few
++  sentences of text. `last_note` says how the last one went.
 +
 +## Health
 +
@@ -20840,10 +21930,10 @@ index 00000000..c08e445a
 +- `warnings` with `last_reset_...`: a supply drop (`brownout`), a freeze
 +  (`watchdog`) or a program error (`panic`). Tell the owner, with `text` and
 +  `at`.
-+- `kind` `update` is no fault: it restarts nightly to look for new firmware.
++- `microphone_stopped_answering`: a loose wire. The owner checks it.
++- `kind` `update` is no fault: it looks for new firmware nightly.
 +- `power_on` is the plug or the reset button. One nobody made may be a power
-+  cut or a very fast drop.
-+- The voltage isn't measured: only a drop to about 2.5 V is noticed.
++  cut. The voltage isn't measured: only a drop to about 2.5 V is noticed.
 +- `health.reset_counters` zeroes the counts: only when the owner asks.
 +
 +## Controls
@@ -20854,7 +21944,7 @@ index 00000000..c08e445a
 +## Recovery
 +
 +- "Refazer pareamento" in the menu forgets Wi-Fi and the pairing.
-+- A frozen one restarts itself within a minute.
++- A frozen one restarts itself.
 +
 +## Limits
 +
@@ -20929,10 +22019,10 @@ index 00000000..471b8ba0
 +- Commands work only while it's connected.
 diff --git a/esp32/devices/lilygo-t8-c3.md b/esp32/devices/lilygo-t8-c3.md
 new file mode 100644
-index 00000000..f5d4926c
+index 00000000..b4276538
 --- /dev/null
 +++ b/esp32/devices/lilygo-t8-c3.md
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,309 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -20954,7 +22044,7 @@ index 00000000..f5d4926c
 +**Experimental.** O porte compila e roda no emulador de ESP32-C3 da Espressif: telas,
 +botão, microfone simulado, configuração pelo celular, instalação e atualização,
 +inclusive com cortes de energia. O emulador não tem rádio, displays nem microfone de
-+verdade. As versões até a 1.7.0 já rodam em uma Super Mini real com os dois displays; o
++verdade. As versões até a 1.8.0 já rodam em uma Super Mini real com os dois displays; o
 +microfone ainda não foi testado em uma placa.
 +
 +É o mesmo gadget da [LL-CARDIS-M](ll-cardis-m.md) em outra placa: o display 1 mostra o
@@ -21089,17 +22179,17 @@ index 00000000..f5d4926c
 +
 +| Livre, em KB | AI Passport | T8-C3 |
 +| --- | --- | --- |
-+| RAM ao ligar, segundo o mapa da compilação | 177 | 182 |
-+| Depois de montar as telas, no emulador | 149 | 143 |
++| RAM ao ligar, segundo o mapa da compilação | 177 | 207 |
++| Depois de montar as telas, no emulador | 149 | 153 |
 +
 +- As tabelas do avatar ficam na flash, e a máscara de 4 KB só existe enquanto um
 +  quadro é desenhado (`MUSE_AVATAR_LEAN`). O desenho é idêntico, ponto a ponto, ao
 +  das outras placas.
 +- Só os quadradinhos que mudaram vão para a tela, achados por um resumo de 1 KB no
 +  lugar de uma cópia de 8 KB.
-+- O avatar do dono usa 10 KB a mais, só em quem tem um. No emulador sobram 122 KB com ele
-+  na tela, e 105 KB com o microfone também. O emulador não tem o driver do Wi-Fi: em uma
-+  Super Mini real com a 1.7.0 e sem microfone sobravam de 31 a 35 KB.
++- O avatar do dono usa 10 KB a mais, só em quem tem um. No emulador sobram 133 KB com ele
++  na tela e sem sessão. O emulador não tem o driver do Wi-Fi: em uma Super Mini real,
++  conectada e sem microfone, sobravam de 31 a 35 KB na 1.7.0 e 42 KB na 1.8.0.
 +- Quando a conversa aperta a memória (menos de 20 KB livres), o avatar espera
 +  parado e volta sozinho.
 +- O driver da flash é o da ROM do chip (`SPI_FLASH_ROM_IMPL`), o que devolve 9 KB.
@@ -21109,7 +22199,7 @@ index 00000000..f5d4926c
 +| Partição | Início | Tamanho | Uso hoje |
 +| --- | --- | --- | --- |
 +| `factory`, o Muse | 0x10000 | 2464 KB | 2372 KB |
-+| `stage`, a área de espera | 0x278000 | 1440 KB | 1397 KB |
++| `stage`, a área de espera | 0x278000 | 1440 KB | 1400 KB |
 +| `avatar`, o avatar do dono | 0x3E0000 | 96 KB | o que a página enviar |
 +| `nvs`, ajustes e pareamento | 0x3F8000 | 32 KB | |
 +
@@ -21139,6 +22229,44 @@ index 00000000..f5d4926c
 +O token, o Windows e o pareamento são como na
 +[LL-CARDIS-M](ll-cardis-m.md#compilar). O nome da pasta é
 +`build-muse-lilygo-t8-c3`, e o overlay, `devices/sdkconfig.muse-lilygo-t8-c3`.
++
++## Voz sem PSRAM
++
++O caminho é o do SDK (`muse_voice.c`, `muse_chat_link.c`): a nota sai em pedaços de 48 ms,
++em base64, pela sessão que a placa já tem com o Muse, e a resposta volta em texto. Nada
++fica guardado, então a duração não custa memória. O limite de 15 segundos é o `MAX_SECS`
++do SDK, igual em todas as placas. O áudio é WAV de 16 bits, mono, 16 kHz.
++
++O que custava era o microfone parado. Com `CONFIG_MUSE_VOICE_LEAN`, ligado só aqui:
++
++| | Antes, sempre | Agora |
++| --- | --- | --- |
++| Canal I2S e DMA | 6 KB | do aperto do botão ao fim da nota |
++| Pré-gravação de 360 ms | 3 KB | idem |
++| Pilha da tarefa de voz | 6 KB | 4 KB, dos quais o turno inteiro usa 2 |
++| Onde a resposta é lida | 14 KB, com ou sem microfone | do fim da nota ao fim da resposta |
++
++Os dois blocos grandes nunca existem ao mesmo tempo. Entre as notas o relógio do INMP441
++fica parado, e ele volta a ouvir 2^14 pulsos depois, 16 ms.
++
++Memória livre no emulador, com uma sessão TLS, WebSocket e Noise de verdade contra um Muse
++de teste, em KB:
++
++| | 1.8.0 sem microfone | 1.8.0 com | 1.8.1 com |
++| --- | --- | --- | --- |
++| Pronto, conectada | 73 | 59 | 80 |
++| Gravando e enviando | | 53 | 67 |
++| Esperando e lendo a resposta | | 58 | 66 |
++| Depois | | 58 | 80 |
++
++O emulador não tem o driver do Wi-Fi. Em uma Super Mini real, a 1.8.0 sem microfone mostra
++42 KB em repouso: 31 a menos que ele. Por essa conta a 1.8.1 com microfone deve ficar perto
++de 49 em repouso e de 36 gravando, com mergulhos curtos até uns 15. Uma nota só começa com 36 KB livres
++(`MUSE_VOICE_LEAN_FREE_MIN`): com menos, o Link seguraria o áudio no meio para guardar os
++16 KB dele, e a tela diz que falta memória antes de a pessoa falar.
++
++`>mic` no console testa o microfone sem enviar nada, e sem microfone diz o que viu nos fios.
++`panel.status` e `device.health` trazem `microphone` e `last_note`.
 +
 +## Fontes
 +
@@ -21186,7 +22314,7 @@ index 00000000..f5d4926c
 +| 4 | Assistente e pareamento pelo celular | "Pronto" no display 2 |
 +| 5 | `>panel?` depois de 10 minutos ligado | `free_internal` acima de 25000 e `largest_internal` acima de 12000 |
 +| 6 | Uma pergunta longa pelo app, e olhe o avatar | a resposta aparece em páginas, sem reiniciar |
-+| 7 | Com o microfone: segure o botão e fale 10 segundos | "Ouvindo", depois a resposta em texto. Depois, `>panel?`: `min_free_internal` acima de 12000 |
++| 7 | Com o microfone: o roteiro **Falar com o Muse** do [README da Super Mini](../tools/muse/devils_eye_arduino/MuseSuperMini/README.md) | "Ouvindo", depois a resposta em texto. Depois, `>panel?`: em `last_note`, `free_recording` acima de 20000 |
 +| 8 | A página do avatar: conectar, capturar, enviar | o seu avatar no display 1, e ele continua lá depois de desligar |
 +| 9 | Um toque no botão, e depois um toque por item | o menu inteiro dentro do círculo, com o valor embaixo de cada nome |
 +| 10 | Um release seu, e `>update.check` | reinicia, avisa, instala, abre e diz "Atualizado", com o seu avatar |
@@ -21200,7 +22328,7 @@ index 00000000..f5d4926c
 +  mesmo tempo. Se faltar, o avatar para, uma resposta pode demorar, e no pior caso a
 +  placa reinicia.
 +- **Versão com defeito não volta sozinha.** Tenha o sketch da versão anterior.
-+- **Pouca folga na flash.** Restam cerca de 43 KB na área de espera. Uma versão futura
++- **Pouca folga na flash.** Restam cerca de 40 KB na área de espera. Uma versão futura
 +  do SDK muito maior não vai caber, e a compilação avisa.
 +- **Displays usados.** Se a placa antiga queimou por excesso de tensão, eles podem ter
 +  ido junto. O teste dos fios mostra isso em dois minutos.
@@ -22376,10 +23504,10 @@ index 00000000..8cdf26c9
 +}
 diff --git a/esp32/main/cardis_health.c b/esp32/main/cardis_health.c
 new file mode 100644
-index 00000000..7d5dd1c1
+index 00000000..18c0c60b
 --- /dev/null
 +++ b/esp32/main/cardis_health.c
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,320 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -22404,6 +23532,7 @@ index 00000000..7d5dd1c1
 +#include <time.h>
 +
 +#include "boards/ll_cardis_m/cardis_health_core.h"
++#include "boards/ll_cardis_m/cardis_voice.h"
 +#include "boards/ll_cardis_m/ll_cardis_m.h"
 +#include "cJSON.h"
 +#include "esp_app_desc.h"
@@ -22632,6 +23761,10 @@ index 00000000..7d5dd1c1
 +#if CONFIG_IDF_TARGET_ESP32C3 && CONFIG_ESP_BROWNOUT_DET_LVL == 7
 +    cJSON_AddNumberToObject(supply, "brownout_reset_below_mv", 2510);
 +#endif
++    cardis_voice_add(health);
++    if (cardis_voice_mic() == CARDIS_MIC_LOST) {
++        cJSON_AddItemToArray(warnings, cJSON_CreateString("microphone_stopped_answering"));
++    }
 +    cJSON *resets = s_started ? cJSON_AddObjectToObject(health, "resets") : NULL;
 +    if (!resets) {
 +        return;
@@ -25558,10 +26691,10 @@ index 00000000..0dd27e50
 +    unittest.main()
 diff --git a/esp32/tests/test_ll_cardis_m.py b/esp32/tests/test_ll_cardis_m.py
 new file mode 100644
-index 00000000..da7a4294
+index 00000000..5466093e
 --- /dev/null
 +++ b/esp32/tests/test_ll_cardis_m.py
-@@ -0,0 +1,515 @@
+@@ -0,0 +1,539 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -25733,6 +26866,7 @@ index 00000000..da7a4294
 +#include "cardis_ui.h"
 +#include "cardis_strip.h"
 +#include "cardis_update.h"
++#include "cardis_voice.h"
 +#include "muse_link.h"
 +#include "muse_settings.h"
 +#include "muse_wifi.h"
@@ -25740,7 +26874,11 @@ index 00000000..da7a4294
 +static char did[1200];
 +static bool mirrored, saves = true;
 +#define DID(...) snprintf(did, sizeof(did), __VA_ARGS__)
-+bool cardis_voice_ready(void) { return false; }
++static bool mic, in_turn;
++bool cardis_voice_ready(void) { return mic; }
++bool cardis_voice_test(int seconds) { if (in_turn) return false; DID("listen %d", seconds); return true; }
++void cardis_voice_add(cJSON *to) { cJSON_AddStringToObject(to, "microphone", mic ? "ready" : "not_found"); }
++void cardis_audio_look(char *out, size_t cap) { strlcpy(out, "no signal", cap); DID("%s", "wires"); }
 +bool cardis_mirrored(void) { return mirrored; }
 +const cardis_config_t *cardis_config(void) { static const cardis_config_t c = { .leds = 30, .max_ma = 500 }; return &c; }
 +bool cardis_set_mirrored(bool on) { DID("mirrored %d", on); return saves; }
@@ -25793,6 +26931,8 @@ index 00000000..da7a4294
 +            continue;
 +        }
 +        if (!strcmp(line, "mirror")) { mirrored = true; continue; }
++        if (!strcmp(line, "mic")) { mic = true; continue; }
++        if (!strcmp(line, "turn")) { in_turn = true; continue; }
 +        if (!strcmp(line, "full")) { saves = false; continue; }
 +        if (line[0] == '=') {   /* =PHASE,PERCENT,FOUND */
 +            upd = (cardis_update_status_t){ .on = true, .mode = CU_MODE_ASK, .running = "1.2.3" };
@@ -26010,6 +27150,7 @@ index 00000000..da7a4294
 +                         ("192.0.2.7", -60, 65, "1.2.3", False))
 +        self.assertNotIn("secret", json.dumps(status))   # the network's name stays on the gadget
 +        self.assertEqual(status["boots"], 7)
++        self.assertEqual(status["microphone"], "not_found")
 +        self.assertEqual(status["update"], "not_set_up")
 +
 +        bad = self.run_commands(
@@ -26060,6 +27201,22 @@ index 00000000..da7a4294
 +                                                   "strip 1 1,2,3 40", "strip 3 0,0,0 25", "mirrored 1", "mirrored 0",
 +                                                   "another token", "health 111", "counts cleared", "", "", "", ""])
 +
++    def test_the_microphones_test(self) -> None:
++        # With none, what its wires carry; with one, it listens; in a turn, neither.
++        self.assertEqual(self.run_commands(">mic", "mic", ">mic", "turn", ">mic"),
++                         [(1, "wires"), (1, "listen 10"), (1, "")])
++
++    def test_every_word_of_the_voice_path_is_known_to_the_panel(self) -> None:
++        voice, link = ((MUSE / name).read_text() for name in ("muse_voice.c", "muse_chat_link.c"))
++        said = re.findall(r'^    \{ "([^"]+)", ', (BOARD / "cardis_voice.c").read_text(), re.MULTILINE)
++        for caption in said:
++            self.assertTrue(f'"{caption}"' in voice or f'"{caption}"' in link, caption)
++        code = re.sub(r"/\*.*?\*/", "", link, flags=re.DOTALL)
++        failures = set(re.findall(r'fail\("([^"]+)"\)', code)) | set(re.findall(r'"([A-Z][A-Z\' -]+)"', code[code.index("static void pump("):]))
++        self.assertLessEqual(failures - {"POST", "LISTENING TURNED OFF"}, set(said))
++        self.assertEqual(re.search(r"#define MAX_SECS (\d+)", voice).group(1),
++                         re.search(r"#define CARDIS_NOTE_S (\d+)", (BOARD / "cardis_voice.h").read_text()).group(1))
++
 +    def test_muse_is_told_of_every_command_and_no_other(self) -> None:
 +        told = (ROOT / "main" / "noise_control.cpp").read_text()
 +        start = told.index("#if CONFIG_MUSE_LL_CARDIS_M_COMMANDS\n    // The LL-CARDIS-M's")
@@ -26077,6 +27234,30 @@ index 00000000..da7a4294
 +
 +if __name__ == "__main__":
 +    unittest.main()
+diff --git a/esp32/tests/test_muse_chat_link_errors.py b/esp32/tests/test_muse_chat_link_errors.py
+index de3cc9e2..6a97746e 100644
+--- a/esp32/tests/test_muse_chat_link_errors.py
++++ b/esp32/tests/test_muse_chat_link_errors.py
+@@ -1692,7 +1692,9 @@ int main(int argc,char **argv) {
+         cls.binary = c.with_suffix('')
+         cls.watcher = Path(cls.tmp.name) / 'chat-watcher'   # with the Watcher's review copy
+         cjson = cjson_dir()
+-        for binary, defines in ((cls.binary, []), (cls.watcher, ['-DCONFIG_MUSE_BOARD_SENSECAP_WATCHER=1'])):
++        cls.lean = Path(cls.tmp.name) / 'chat-lean'   # with a reply's memory only as long as its turn
++        for binary, defines in ((cls.binary, []), (cls.watcher, ['-DCONFIG_MUSE_BOARD_SENSECAP_WATCHER=1']),
++                                (cls.lean, ['-DCONFIG_MUSE_VOICE_LEAN=1'])):
+             compiled = subprocess.run([
+                 os.environ.get('CC', 'cc'), '-std=gnu11', '-Wall', '-Wextra', '-Werror', *defines,
+                 '-I', str(cjson), '-I', str(ROOT / 'tests'), '-I', str(ROOT / 'components/muse'),
+@@ -1708,6 +1710,8 @@ int main(int argc,char **argv) {
+ 
+     def run_case(self, number, watcher=False):
+         subprocess.run([str(self.watcher if watcher else self.binary), str(number)], check=True)
++        if not watcher:
++            subprocess.run([str(self.lean), str(number)], check=True)
+ 
+     def test_fragmented_early_reply_ack_order_and_deduplication(self):
+         self.run_case(0)
 diff --git a/esp32/tests/test_muse_flash_avatar.py b/esp32/tests/test_muse_flash_avatar.py
 new file mode 100644
 index 00000000..9f2ba922
@@ -28049,10 +29230,10 @@ index 00000000..68c14a71
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
 new file mode 100644
-index 00000000..5cf60fdb
+index 00000000..42bd02dc
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,412 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -28084,9 +29265,10 @@ index 00000000..5cf60fdb
 +displays, o CS do display 2, a força do Wi-Fi e o nome da placa.
 +
 +**Testado:** a compilação com o núcleo 4.0.0 e a instalação inteira no emulador de
-+ESP32-C3 da Espressif. As versões até a 1.7.0 já rodam em uma Super Mini real, com os
-+dois displays. O microfone nesta placa e o que entrou na 1.8.0 só foram testados no
-+emulador, que não tem rádio, displays nem microfone de verdade.
++ESP32-C3 da Espressif. As versões até a 1.8.0 já rodam em uma Super Mini real, com os
++dois displays. O microfone só foi testado no emulador, que não tem rádio, displays nem
++microfone de verdade: a nota de voz foi gravada, enviada e respondida lá, com um Muse de
++teste no lugar do verdadeiro.
 +
 +## 1. Ligar os fios
 +
@@ -28114,6 +29296,8 @@ index 00000000..5cf60fdb
 +| SCK | 4 |
 +| WS | 2 |
 +| SD | 5 |
++
++O passo a passo do microfone está em **Falar com o Muse**, mais abaixo.
 +
 +O botão é o **BOOT** da própria placa. Quer um botão externo? Ligue-o entre **9** e
 +**G**, sem resistor. Sobram livres o 8, que acende o LED azul, e o 20 e
@@ -28247,6 +29431,93 @@ index 00000000..5cf60fdb
 +Não segure o BOOT enquanto liga a placa: é assim que ela entra em modo de gravação.
 +Se acontecer, aperte RST.
 +
++## Falar com o Muse
++
++Segure o botão, fale e solte. A resposta vem em texto no display 2, e o avatar continua no
++display 1. A placa não tem alto-falante.
++
++### Comprar
++
++- 1 módulo **INMP441**, de 6 pinos: SCK, WS, L/R, SD, VDD e GND.
++- Fio fino, AWG 28 a 30: 5 fios de até 10 cm e um pedacinho para o L/R.
++- Se quiser um botão melhor que o BOOT: 1 botão comum de pressão, normalmente aberto.
++
++Não precisa de resistor, amplificador nem outro módulo.
++
++### Soldar
++
++Com o cabo USB **fora** da placa:
++
++```
++INMP441            Super Mini
++VDD  ------------- 3.3     (nunca no 5V)
++GND  --+---------- G
++L/R  --+                   (L/R junto do GND, no próprio módulo)
++SCK  ------------- 4
++WS   ------------- 2
++SD   ------------- 5
++
++Botão externo, opcional: um lado no 9, o outro no G
++```
++
++- O som entra por um **furinho** no lado de baixo do módulo. Não o tape com cola, solda ou
++  fita, e deixe-o virado para quem fala.
++- Mantenha os três fios de sinal longe da antena e do cabo dos displays.
++- Antes de ligar, confira com o multímetro que o 3.3 e o G **não** apitam entre si.
++
++### Conferir, nesta ordem
++
++1. Ligue a placa, espere "Pronto" no display 2 e abra o Monitor Serial, em 115200.
++2. Mande `>panel?`. `microphone` tem de ser `ready`. Anote `free_internal`. Se vier
++   `not_found`, vá ao passo 7: a placa só procura o microfone ao ligar.
++3. Mande `>mic`. Por 10 segundos o display 2 mostra uma barra e o Monitor Serial, o nível.
++   Fique 3 segundos em silêncio e depois fale a um palmo do módulo. No fim ele diz se está
++   captando. Nada é gravado nem enviado.
++4. Segure o botão e espere "Ouvindo", que aparece em um terço de segundo: o que for dito
++   antes não entra. O avatar passa a ouvir, e o display 2 mostra os segundos e a barra. Diga
++   "oi, me diga as horas" e solte.
++5. O display 2 mostra "Enviando a nota", "Nota entregue", às vezes o que o Muse entendeu,
++   entre aspas, e a resposta.
++6. Mande `>panel?` de novo. `last_note` diz quanto durou a nota, como terminou e a memória
++   livre antes, durante e depois.
++7. **Se falhou**, mande `>mic` com a placa parada. Sem microfone achado, ele diz o que
++   viu nos fios:
++
++| Resposta | O que é |
++| --- | --- |
++| "parado em 0, sem sinal" | falta energia no módulo, ou SCK, WS ou SD não chegam |
++| "preso em 1" | o SD encosta no 3.3 ou em outro fio |
++| "se mexe, mas não como um INMP441" | SCK e WS trocados, ou fio frouxo |
++| "está respondendo agora" | o contato voltou: tire da USB e ligue de novo |
++
++Para pedir ajuda, abra o Monitor Serial, tente uma nota e copie tudo, desde antes do
++aperto até a linha `cardis_voice: note of`, e mais as respostas de `>mic`, `>panel?` e
++`>health?`. Nada disso tem senha, token, o que você falou ou o que o Muse respondeu. O nome
++da sua rede Wi-Fi pode aparecer.
++
++### O que o display 2 avisa quando não dá certo
++
++| Título | Motivo |
++| --- | --- |
++| Não gravou | sem Wi-Fi, sem conexão com o Muse, pouca memória ou o microfone não respondeu |
++| Não enviou | a rede caiu ou não deu conta no meio, ou o Muse recusou a nota |
++| Sem resposta | a nota foi, e a resposta não veio em um minuto ou é grande demais para a placa |
++
++O motivo fica 30 segundos na tela, ou até a próxima nota. A placa segue funcionando.
++
++### Os limites
++
++- **15 segundos por nota.** É o limite do SDK em todas as placas, e não a memória: o som sai
++  pela rede enquanto você fala, e nada fica guardado. Nos últimos 5 segundos a tela conta
++  quanto falta. No fim do tempo ela envia o que gravou até ali.
++- **Precisa da rede durante a fala.** Sem PSRAM não há onde guardar a nota para depois.
++- **Formato:** WAV de 16 bits, mono, 16 kHz, o que o SDK envia.
++- **O microfone só liga com o botão apertado.** No resto do tempo o relógio dele fica parado
++  e nada é ouvido. Ele custa memória só enquanto grava.
++- **Sem o microfone na partida**, segurar o botão por 5 segundos apaga o pareamento, como
++  sempre. Mas se a placa já teve um microfone e ele sumiu, ela avisa "O microfone não foi
++  achado" e não apaga nada.
++
 +## O seu avatar
 +
 +A placa pode trocar o personagem original pelo avatar que você usa no app Muse, com
@@ -28369,6 +29640,7 @@ index 00000000..5cf60fdb
 +| Reinicia ou diz "A tensão caiu" | outro cabo ou carregador, de 1 A ou mais |
 +| O seu avatar sumiu depois da 1.7.0 | o formato mudou, para o dobro da resolução: abra a página e envie de novo |
 +| O avatar para por instantes | normal: ele cede a memória para a conversa |
++| "O microfone não respondeu" | um fio dele soltou: veja **Falar com o Muse**, passo 7 |
 +
 +## Gerar o sketch de novo
 +
@@ -28509,10 +29781,10 @@ index 00000000..6322df7b
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
 new file mode 100644
-index 00000000..bce8707c
+index 00000000..61dc82bf
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,251 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -28572,6 +29844,9 @@ index 00000000..bce8707c
 +O botão é o **BOOT** da própria placa. Quer um botão externo? Ligue-o entre **IO9** e
 +**GND**, sem resistor.
 +
++- **Microfone:** a lista de compra, o cuidado ao soldar, o roteiro de teste e os limites estão
++  em **Falar com o Muse**, no README da pasta `MuseSuperMini`, que vem no mesmo release. Os
++  pinos do microfone são os mesmos.
 +- A **gaveta do cartão fica vazia**: ela divide pinos com as telas e o microfone.
 +- Não use TX0, RX0 nem 5V, e deixe o **IO3** sem nada: ele acende o LED verde da placa.
 +- **No IO0 só cabe o RES.** Ele tem um capacitor, que estraga qualquer sinal rápido.

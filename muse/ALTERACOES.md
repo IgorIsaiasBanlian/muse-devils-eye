@@ -4,6 +4,20 @@
 novos, das placas. O que toca em código compartilhado está abaixo, sempre atrás
 de uma opção de configuração. Nas outras placas do SDK essas opções ficam desligadas.
 
+## Desde a 1.8.0, para falar com o Muse sem PSRAM
+
+| Arquivo | Mudança | Opção |
+| --- | --- | --- |
+| `components/muse/muse_voice.c` | o microfone, a pré-gravação e a pilha: abertos no aperto do botão e fechados no fim da nota. Uma nota que falha no meio para ali | `MUSE_VOICE_LEAN` |
+| `components/muse/muse_chat_link.c` | os 14 KB em que a resposta é lida existem do fim da nota ao fim da resposta. Nestas placas o registro não mostra mais o começo da resposta, só o tamanho | `MUSE_VOICE_LEAN`, `MUSE_CARDIS` |
+| `components/muse/Kconfig` | `MUSE_VOICE_LEAN` e `MUSE_VOICE_LEAN_FREE_MIN` | ligados só nas placas ESP32-C3 daqui |
+| `boards/ll_cardis_m/cardis_voice.c`, `.h` | novos: as frases da tela, o teste do microfone e a memória de cada nota | `MUSE_CARDIS` |
+| `boards/ll_cardis_m/cardis_audio.c`, `cardis_ui.c`, `cardis_commands.c`, `cardis_config.c`, `board_ll_cardis_m.c` | o canal I2S que abre e fecha, a tela de "Ouvindo", `>mic`, e a lembrança de que a placa já teve um microfone | as placas daqui |
+| `main/cardis_health.c` | `device.health` ganha `microphone`, `last_note` e o aviso `microphone_stopped_answering` | `MUSE_CARDIS` |
+| `tests/test_muse_chat_link_errors.py` | cada caso roda também com `MUSE_VOICE_LEAN` | |
+
+Em `device.health` e `panel.status` só entraram campos: nenhum mudou de nome nem saiu.
+
 ## Desde a 1.7.0, para a fonte, a saúde, o calor e o microfone
 
 | Arquivo | Mudança | Opção |

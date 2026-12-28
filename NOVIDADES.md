@@ -1,3 +1,13 @@
+- **Fale com o Muse pelo botão, nas placas ESP32-C3.** Com um microfone INMP441 soldado, segure o botão, fale e solte: a nota vai para o Muse e a resposta aparece em texto no display 2, com o avatar no display 1. O README da sua placa tem a lista de compra, a ligação e o roteiro de teste.
+- **"Ouvindo" com segundos e nível do som.** Uma barra mostra se o microfone está captando, e os últimos 5 segundos dos 15 são contados na tela.
+- **O motivo na tela, em português,** quando a nota não sai: sem Wi-Fi, rede que caiu no meio, pouca memória, microfone solto ou resposta grande demais.
+- **`>mic` no Monitor Serial** testa o microfone sem enviar nada. Se ele não for achado, diz o que há de errado nos fios.
+- **O microfone só liga com o botão apertado,** e só gasta memória enquanto grava. Com ele ou sem ele, sobra mais memória do que na 1.8.0.
+- **Segurar o botão não apaga mais o pareamento** em uma placa que já teve um microfone e, em uma partida, não o achou.
+- Nada sai: avatar, expressões, fonte, brilho, pareamento, Wi-Fi, relógio e registro de saúde continuam. Não precisa enviar o avatar de novo nem mudar o sketch.
+
+Da 1.8.0, se você ainda não a instalou:
+
 - **Fonte completa em português no display 2.** Todos os acentos, maiúsculos e minúsculos, ç, °, º, ª, aspas, travessão, setas e símbolos de clima como ☀ ⛅ 🌧. O texto chega como foi escrito: 28°C aparece como 28°C.
 - **Saúde da placa.** O Muse agora sabe por que ela reiniciou, quantas vezes ligou, quantas foram por defeito, quanto durou a vez anterior e a menor memória livre. Uma falha aparece como aviso no Muse e no display 2.
 - **Placas ESP32-C3 que se destravam sozinhas.** Se o programa congelar, a placa reinicia em até um minuto e anota o motivo.
