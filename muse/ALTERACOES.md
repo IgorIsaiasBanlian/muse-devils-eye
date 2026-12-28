@@ -4,6 +4,10 @@
 novos, das placas. O que toca em código compartilhado está abaixo, sempre atrás
 de uma opção de configuração. Nas outras placas do SDK essas opções ficam desligadas.
 
+## Desde a 1.6.0, para os LEDs
+
+Só arquivos das próprias placas: `cardis_hw.h`, `cardis_config.c` e `ll_cardis_m.h` aceitam o GPIO0 onde a bateria não é lida. Nenhum arquivo compartilhado do SDK mudou.
+
 ## Desde a 1.5.0, para o avatar próprio e a Super Mini
 
 | Arquivo | Mudança | Opção |

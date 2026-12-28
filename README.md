@@ -117,7 +117,7 @@ As imagens ficam no seu computador e na sua placa. A página não manda nada par
 
 O resto é automático. A placa avisa em até um dia. Para não esperar, peça ao Muse que procure uma atualização, ou mande `>update.check` no Monitor Serial.
 
-Para testar o caminho inteiro sem mudar nada, publique `1.6.1` e veja a placa se atualizar.
+Para testar o caminho inteiro sem mudar nada, publique `1.6.2` e veja a placa se atualizar.
 
 ## Se algo der errado no Actions
 

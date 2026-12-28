@@ -2556,10 +2556,10 @@ index 00000000..5799ae89
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_config.c b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
 new file mode 100644
-index 00000000..b1a1eb3f
+index 00000000..d321fcc1
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,269 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2748,6 +2748,12 @@ index 00000000..b1a1eb3f
 +                             c->cs2, c->strip, c->backlight, c->talk, c->menu, c->mic_bclk, c->mic_ws,
 +                             c->mic_sd, c->spk_bclk, c->spk_ws, c->spk_din, c->amp_sd };
 +    uint64_t used = 0;
++#if CONFIG_MUSE_BOARD_LILYGO_T8_C3
++    /* The cell's, or on a T8-C3 that doesn't read one, the reset's alone (cardis_hw.h). */
++    if (c->battery || (!c->board && c->rst != CARDIS_BATTERY_GPIO)) {
++        used = CARDIS_BIT(CARDIS_BATTERY_GPIO);
++    }
++#endif
 +    for (unsigned i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
 +        uint64_t bit = CARDIS_BIT(pins[i]);
 +        if (bit & (~CARDIS_FREE_PINS | used)) {
@@ -2825,10 +2831,10 @@ index 00000000..b1a1eb3f
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_hw.h b/esp32/components/muse/boards/ll_cardis_m/cardis_hw.h
 new file mode 100644
-index 00000000..0f170cdd
+index 00000000..052eb153
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_hw.h
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,103 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2861,8 +2867,9 @@ index 00000000..0f170cdd
 + * wired to its headers (devices/lilygo-t8-c3.md). From its schematic
 + * (github.com/Xinyuan-LilyGO/T8-C3, Schematic/T8-C3_V1.1.pdf):
 + *
-+ * GPIO0 is half the cell's voltage. 1 and 10 are free. 3 lights the green LED
-+ * when high. 4 to 7 also reach the card slot, which has to stay empty; 6 and 7
++ * GPIO0 is half the cell's voltage, with 100 nF to ground: where that isn't
++ * read, it can still be the displays' reset, which is slow enough. 1 and 10 are
++ * free. 3 lights the green LED when high. 4 to 7 also reach the card slot, which has to stay empty; 6 and 7
 + * are the SPI's direct pins. 2, 8 and 9 choose how the chip starts and have
 + * 10k pull-ups: only inputs of other parts and the BOOT button go on them.
 + * 18 and 19 are the USB. 20 and 21 reach the other side of the USB-C plug,
@@ -2871,13 +2878,13 @@ index 00000000..0f170cdd
 + *
 + * The same build runs an ESP32-C3 Super Mini, whose pins these are too, once
 + * its owner's settings say so (cardis_config_t's `board`). There 8 lights the
-+ * blue LED when low, 20 and 21 are ordinary headers, and nothing measures a
++ * blue LED when low, 0, 20 and 21 are ordinary headers, and nothing measures a
 + * battery. Many of them lose the network at full Wi-Fi power: `wifi_power`.
 + */
 +#define CARDIS_NAME "LILYGO T8-C3 Devils Eye"
 +#define CARDIS_NAME_MINI "ESP32-C3 Super Mini Devils Eye"
 +#define CARDIS_FREE_PINS \
-+    (1ULL << 1 | 1ULL << 2 | 1ULL << 3 | 1ULL << 4 | 1ULL << 5 | 1ULL << 6 | 1ULL << 7 | 1ULL << 8 | 1ULL << 9 | \
++    (1ULL << 0 | 1ULL << 1 | 1ULL << 2 | 1ULL << 3 | 1ULL << 4 | 1ULL << 5 | 1ULL << 6 | 1ULL << 7 | 1ULL << 8 | 1ULL << 9 | \
 +     1ULL << 10 | 1ULL << 20 | 1ULL << 21)
 +#define CARDIS_GPIO_MAX 21
 +#define CARDIS_LCD_HOST SPI2_HOST
@@ -5210,7 +5217,7 @@ index 00000000..ccf64ca0
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
 new file mode 100644
-index 00000000..1d6e74b6
+index 00000000..e4c295c5
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
 @@ -0,0 +1,173 @@
@@ -5276,7 +5283,7 @@ index 00000000..1d6e74b6
 +#define CARDIS_DEFAULT_TALK CONFIG_MUSE_LL_CARDIS_M_TALK_GPIO
 +#define CARDIS_DEFAULT_MENU CONFIG_MUSE_LL_CARDIS_M_MENU_GPIO
 +#if CONFIG_MUSE_BOARD_LILYGO_T8_C3
-+#define CARDIS_USED0 (CARDIS_BIT(CARDIS_DEFAULT_SCK) | CARDIS_BIT(CARDIS_DEFAULT_MOSI) | CARDIS_BIT(CARDIS_DEFAULT_DC) | \
++#define CARDIS_USED0 (CARDIS_BIT(CARDIS_BATTERY_GPIO) | CARDIS_BIT(CARDIS_DEFAULT_SCK) | CARDIS_BIT(CARDIS_DEFAULT_MOSI) | CARDIS_BIT(CARDIS_DEFAULT_DC) | \
 +                      CARDIS_BIT(CARDIS_DEFAULT_RST) | CARDIS_BIT(CARDIS_DEFAULT_CS1))
 +#else
 +#define CARDIS_USED0 0   /* the displays' own pins aren't among the free ones */
@@ -6691,10 +6698,10 @@ index 00000000..8860b24e
 +- Commands work only while it's connected.
 diff --git a/esp32/devices/lilygo-t8-c3.md b/esp32/devices/lilygo-t8-c3.md
 new file mode 100644
-index 00000000..0d4c9976
+index 00000000..fc387144
 --- /dev/null
 +++ b/esp32/devices/lilygo-t8-c3.md
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,222 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -6751,7 +6758,7 @@ index 00000000..0d4c9976
 +| SCL (SCK) dos dois displays | 6 | o pino direto da SPI2 |
 +| SDA (MOSI) dos dois displays | 7 | idem |
 +| DC dos dois | 1 | livre |
-+| RES dos dois | 3 | acende o LED verde da placa enquanto o Muse roda |
++| RES dos dois | 0 | é a leitura da bateria, com 100 nF: só serve a um sinal lento, e só com `battery` em 0 |
 +| CS do display 1 | 10 | livre |
 +| CS do display 2 | 8 | pino de partida com pull-up: só pode ir a uma entrada |
 +| Botão | 9 | é o BOOT da placa |
@@ -6759,12 +6766,16 @@ index 00000000..0d4c9976
 +| INMP441 WS | 2 | pino de partida com pull-up: só pode ir a uma entrada |
 +| INMP441 SD | 5 | |
 +
++O sketch grava o RES no 0. Uma imagem sem ajustes na NVS usa o 3, que não depende da
++bateria. Com `battery` em 1 o 0 volta a ser da leitura, e o RES tem de ir para o 3.
++
 +Todos podem mudar, no alto do `.ino` ou em `idf.py menuconfig`, e ficam guardados na
 +NVS da placa. A compilação recusa um pino que não seja livre ou que se repita.
 +
 +| GPIO | Não use |
 +| --- | --- |
-+| 0 | já mede a bateria |
++| 0 para outra coisa que não o RES | o divisor da bateria e um capacitor de 100 nF estão nele |
++| 3 | acende o LED verde: funciona, mas ele fica aceso |
 +| 11 a 17 | flash |
 +| 18 e 19 | USB |
 +| 20 e 21 | chegam ao outro lado do conector USB-C: um carregador pode uni-los, e um computador os puxa para baixo |
@@ -6785,11 +6796,12 @@ index 00000000..0d4c9976
 +
 +| Ajuste | T8-C3 | Super Mini | Por quê |
 +| --- | --- | --- | --- |
-+| `cs2` | 8 | 20 | o 8 acende o LED azul dela, e no T8-C3 o 20 chega ao outro lado do USB-C |
++| `rst` | 0 | 3 | no T8-C3 o 3 acende o LED verde; nela não há nada nele |
++| `cs2` | 8 | 0 | nela o 8 acende o LED azul; no T8-C3 o 0 tem um capacitor, e um CS é rápido demais para ele |
 +| `wifi_power` | 0, a do chip | 34, que são 8,5 dBm | a antena de muitas unidades perde a rede na força máxima |
 +| `board` | 0 | 1 | o nome da placa |
 +
-+São usados dez dos treze pinos dela: sobram o 0, o 8 e o 21. Ela não tem carregador nem
++São usados dez dos treze pinos dela: sobram o 8, o 20 e o 21. Ela não tem carregador nem
 +leitura de bateria, e o regulador de 3,3 V é menor: só os displays e o microfone vão nele.
 +`wifi_power` vale para a rede da casa e para a do assistente, e é aplicado a cada vez que
 +o driver liga (`main/cardis_wifi.c`).
@@ -6889,7 +6901,7 @@ index 00000000..0d4c9976
 +
 +| # | Faça | Esperado |
 +| --- | --- | --- |
-+| 1 | Só o T8-C3, sem fios: carregue o sketch | o LED verde acende, e o Monitor Serial chega a "Reiniciando" |
++| 1 | Só o T8-C3, sem fios: carregue o sketch | o Monitor Serial chega a "Reiniciando" |
 +| 2 | Ligue os displays, com `DESCOBRIR_FIOS = true` se preciso | "COPIANDO", "NAO DESLIGUE", depois o avatar no display 1 |
 +| 3 | `>panel.test` no Monitor Serial | cada display diz o seu número, vermelho, verde e azul nesta ordem |
 +| 4 | Assistente e pareamento pelo celular | "Pronto" no display 2 |
@@ -10332,10 +10344,10 @@ index 00000000..1a516808
 +    unittest.main()
 diff --git a/esp32/tests/test_devils_eye_arduino.py b/esp32/tests/test_devils_eye_arduino.py
 new file mode 100644
-index 00000000..e41bf158
+index 00000000..90a14f7a
 --- /dev/null
 +++ b/esp32/tests/test_devils_eye_arduino.py
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,219 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -10492,10 +10504,10 @@ index 00000000..e41bf158
 +                      {"sck", "mosi", "dc", "rst", "cs1", "battery", "board", "wifi_power"},
 +                      {"mirrored", "strip", "leds", "order", "max_ma", "spk_bclk", "spk_ws", "spk_din", "amp_sd"})
 +
-+    def test_the_super_mini_differs_in_three_settings(self) -> None:
++    def test_the_super_mini_differs_in_four_settings(self) -> None:
 +        t8, mini = (self.table((TOOL / name / f"{name}.ino").read_text(encoding="utf-8")) for name in ("MuseT8C3", "MuseSuperMini"))
 +        self.assertEqual(set(t8), set(mini))
-+        self.assertEqual({key: mini[key] for key in t8 if t8[key] != mini[key]}, {"cs2": 20, "board": 1, "wifi_power": 34})
++        self.assertEqual({key: mini[key] for key in t8 if t8[key] != mini[key]}, {"rst": 3, "cs2": 0, "board": 1, "wifi_power": 34})
 +
 +    @staticmethod
 +    def table(ino: str) -> dict[str, int]:
@@ -10536,8 +10548,10 @@ index 00000000..e41bf158
 +                self.assertEqual(table[key], built(option))
 +        self.assertEqual(set(table) - set(checked), others)
 +        fixed = dict(re.findall(r"^#define CARDIS_DEFAULT_(\w+) (\d+)$", (parts / "cardis_hw.h").read_text(), re.M))
-+        for key in others & {"sck", "mosi", "dc", "rst", "cs1"}:
++        for key in others & {"sck", "mosi", "dc", "cs1"}:
 +            self.assertEqual(table[key], int(fixed[key.upper()]), key)
++        if "rst" in others:     # off the LED's pin, on the cell's, which this sketch doesn't read
++            self.assertEqual((table["rst"], int(fixed["RST"]), table["battery"]), (0, 3, 0))
 +        for key in others & {"order", "battery", "board", "wifi_power"}:
 +            self.assertEqual(table[key], 0, key)
 +        self.assertRegex(ino, r"(?m)^const bool APAGAR_TUDO +(= false;)")
@@ -10555,10 +10569,10 @@ index 00000000..e41bf158
 +    unittest.main()
 diff --git a/esp32/tests/test_ll_cardis_m.py b/esp32/tests/test_ll_cardis_m.py
 new file mode 100644
-index 00000000..82d99b19
+index 00000000..8690583a
 --- /dev/null
 +++ b/esp32/tests/test_ll_cardis_m.py
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,503 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -10943,7 +10957,7 @@ index 00000000..82d99b19
 +        self.assertEqual(self.cc(PINS, *t8_defines()).returncode, 0)
 +        self.assertEqual(self.cc(PINS, *t8_defines(MIC_SD_GPIO=20, BACKLIGHT_GPIO=5, MENU_GPIO=21)).returncode, 0)
 +        for change, why in (({"CS2_GPIO": 6}, "already in use"), ({"TALK_GPIO": 3}, "already in use"),
-+                            ({"MIC_WS_GPIO": 10}, "already in use"), ({"TALK_GPIO": 0}, "free pins"),
++                            ({"MIC_WS_GPIO": 10}, "already in use"), ({"TALK_GPIO": 0}, "already in use"),
 +                            ({"MIC_SD_GPIO": 18}, "free pins"), ({"BACKLIGHT_GPIO": 12}, "free pins")):
 +            with self.subTest(change):
 +                built = self.cc(PINS, *t8_defines(**change))
@@ -10964,6 +10978,10 @@ index 00000000..82d99b19
 +        # The wires in another order, as the sketch's search may find them, and a cell.
 +        self.assertEqual(config("sck=7", "mosi=3", "dc=6", "rst=1", "spi_mhz=27", "battery=1"),
 +                         f"7.3.6.1.10 27 1|8 -1 -1 9 -1 4.2.5 -1.-1.-1|{rest}")
++        # The cell's pin is the reset's where no cell is read, and any wire's on a Super Mini.
++        self.assertEqual(config("rst=0"), usual.replace(".3.10 ", ".0.10 "))
++        self.assertEqual(config("cs2=0", "board=1"), usual.replace("|8 ", "|0 "))
++        self.assertEqual(config("rst=0", "battery=1"), usual.replace(f" {mhz} 0|", f" {mhz} 1|"))
 +        # Two displays' wires on one pin, a pin of the flash or the battery's: every pin stays, and nothing else.
 +        for pin in ("sck=7", "rst=8", "cs1=9", "dc=12", "mosi=0", "talk=19", "mic_sd=10"):
 +            with self.subTest(pin):
@@ -12634,7 +12652,7 @@ index 00000000..8c5714e9
 +#define SPI_DAS_TELAS HSPI
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/MuseSuperMini.ino b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/MuseSuperMini.ino
 new file mode 100644
-index 00000000..568da84e
+index 00000000..3609ef58
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/MuseSuperMini.ino
 @@ -0,0 +1,118 @@
@@ -12675,7 +12693,7 @@ index 00000000..568da84e
 +const int  TELA_DC          = 1;      // DC dos dois displays
 +const int  TELA_RESET       = 3;      // RES dos dois displays
 +const int  CS_TELA_1        = 10;     // CS do display 1, o do avatar
-+const int  CS_TELA_2        = 20;     // CS do display 2, o das informações. Quem já ligou no 8, como no T8-C3, põe 8: só o LED azul pisca junto
++const int  CS_TELA_2        = 0;      // CS do display 2, o das informações. No 8, como no T8-C3, também funciona, mas o LED azul da placa pisca
 +const int  TELA_MHZ         = 40;     // com fios longos e imagem com chuvisco, baixe para 27 ou 20
 +const bool DESCOBRIR_FIOS   = false;  // true: não sabe qual fio é qual? Ligue SCL, SDA, DC e RES em qualquer ordem (README)
 +const bool TROCAR_TELAS     = false;  // true: o avatar vai para o display 2
@@ -12736,7 +12754,7 @@ index 00000000..568da84e
 +};
 +
 +// Um ajuste impossível para aqui, na compilação, e não na placa.
-+static_assert(pinosLivres(AJUSTES), "Ha um pino que esta placa nao tem livre. Use de 1 a 10, 20 ou 21.");
++static_assert(pinosLivres(AJUSTES), "Ha um pino que esta placa nao tem livre. Use de 0 a 10, 20 ou 21.");
 +static_assert(pinosSemRepeticao(AJUSTES), "O mesmo pino esta em dois ajustes.");
 +static_assert(TELA_SCK >= 0 && TELA_MOSI >= 0 && TELA_DC >= 0 && TELA_RESET >= 0 && CS_TELA_1 >= 0 && CS_TELA_2 >= 0, "As telas precisam dos seis pinos.");
 +static_assert(BOTAO_FALAR >= 0, "BOTAO_FALAR precisa de um pino.");
@@ -12758,10 +12776,10 @@ index 00000000..568da84e
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
 new file mode 100644
-index 00000000..2ea8a861
+index 00000000..8cfa960e
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,228 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -12789,8 +12807,8 @@ index 00000000..2ea8a861
 +sketch deixa o Muse em uma área de espera, e o `bootloader.bin` desta pasta o abre
 +por cima do próprio sketch.
 +
-+**É o mesmo Muse do T8-C3**, com três ajustes diferentes no `.ino`: o CS do display 2,
-+a força do Wi-Fi e o nome da placa.
++**É o mesmo Muse do T8-C3**, com quatro ajustes diferentes no `.ino`: o RES dos
++displays, o CS do display 2, a força do Wi-Fi e o nome da placa.
 +
 +**Testado:** a compilação com o núcleo 4.0.0 e a instalação inteira no emulador de
 +ESP32-C3 da Espressif. **Ainda não testado:** a placa real.
@@ -12810,7 +12828,7 @@ index 00000000..2ea8a861
 +| DC | 1 | os dois |
 +| RES | 3 | os dois |
 +| CS do display 1 | 10 | só ele |
-+| CS do display 2 | 20 | só ele |
++| CS do display 2 | 0 | só ele |
 +| VCC | 3.3 | os dois |
 +| GND | G | os dois |
 +
@@ -12823,10 +12841,13 @@ index 00000000..2ea8a861
 +| SD | 5 |
 +
 +O botão é o **BOOT** da própria placa. Quer um botão externo? Ligue-o entre **9** e
-+**G**, sem resistor. Sobram livres o 0, o 8 e o 21.
++**G**, sem resistor. Sobram livres o 8, que acende o LED azul, e o 20 e
++o 21, que são o RX e o TX.
 +
-+- **Já ligou como no T8-C3?** Funciona também: só o CS do display 2 é diferente. Deixe-o
-+  no 8 e ponha `CS_TELA_2 = 8`. O LED azul da placa pisca junto com a imagem, sem mal.
++- **Vai trocar de placa com o T8-C3?** Dois fios mudam de lugar: lá o RES dos displays
++  vai no IO0, e o CS do display 2 no IO8.
++- **Já montou com o CS do display 2 no 20?** Passe o fio para o 0, ou deixe-o lá e ponha
++  `CS_TELA_2 = 20`.
 +- **A antena precisa de espaço.** É a pecinha na ponta oposta ao USB. Deixe-a longe dos
 +  fios, de metal e das costas dos displays.
 +- **Energia.** Os dois displays e o Wi-Fi saem do regulador pequeno desta placa. Use um
@@ -12989,10 +13010,10 @@ index 00000000..2ea8a861
 +`esp32/tools/muse/devils_eye_arduino/MuseT8C3`, no SDK.
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/MuseT8C3.ino b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/MuseT8C3.ino
 new file mode 100644
-index 00000000..d839c9a6
+index 00000000..6322df7b
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/MuseT8C3.ino
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,127 @@
 +/*
 + * MUSE NO LILYGO T8-C3, com os dois displays do Devil's Eye, gravado pela IDE do Arduino
 + *
@@ -13031,11 +13052,11 @@ index 00000000..d839c9a6
 +const int  TELA_SCK         = 6;      // SCL dos dois displays
 +const int  TELA_MOSI        = 7;      // SDA dos dois displays
 +const int  TELA_DC          = 1;      // DC dos dois displays
-+const int  TELA_RESET       = 3;      // RES dos dois displays; o LED verde da placa acende junto
++const int  TELA_RESET       = 0;      // RES dos dois displays. No IO3 também funciona, mas o LED verde da placa fica aceso
 +const int  CS_TELA_1        = 10;     // CS do display 1, o do avatar
 +const int  CS_TELA_2        = 8;      // CS do display 2, o das informações
 +const int  TELA_MHZ         = 40;     // com fios longos e imagem com chuvisco, baixe para 27 ou 20
-+const bool DESCOBRIR_FIOS   = false;  // true: não sabe qual fio é qual? Ligue SCL, SDA, DC e RES em qualquer ordem (README)
++const bool DESCOBRIR_FIOS   = false;  // true: não sabe qual fio é qual? Veja o README; a procura usa o IO3 no lugar do IO0
 +const bool TROCAR_TELAS     = false;  // true: o avatar vai para o display 2
 +const int  GIRO_TELA_1      = 0;      // quartos de volta no sentido horário: 0, 1, 2 ou 3
 +const int  GIRO_TELA_2      = 0;
@@ -13051,8 +13072,8 @@ index 00000000..d839c9a6
 +const int  MIC_WS           = 2;
 +const int  MIC_SD           = 5;
 +
-+// Bateria de lítio de 1 célula no conector da placa
-+const bool BATERIA          = false;  // true: a carga aparece no display 2. Sem bateria, a leitura não vale
++// Bateria de lítio de 1 célula no conector da placa. Ela funciona de qualquer jeito; isto é só para ver a carga
++const bool BATERIA          = false;  // true: a carga aparece no display 2, lida pelo IO0. O RES tem de ir para o IO3
 +
 +// Força do Wi-Fi, em quartos de dBm: 0 é a do chip (até 20 dBm). 34 são 8,5 dBm
 +const int  POTENCIA_WIFI    = 0;
@@ -13096,8 +13117,12 @@ index 00000000..d839c9a6
 +};
 +
 +// Um ajuste impossível para aqui, na compilação, e não na placa.
-+static_assert(pinosLivres(AJUSTES), "Ha um pino que esta placa nao tem livre. Use de 1 a 10, ou 20 e 21 com o cuidado que o README explica.");
++static_assert(pinosLivres(AJUSTES), "Ha um pino que esta placa nao tem livre. Use de 1 a 10, e o 0 so para o RES.");
 +static_assert(pinosSemRepeticao(AJUSTES), "O mesmo pino esta em dois ajustes.");
++static_assert(TELA_SCK != 0 && TELA_MOSI != 0 && TELA_DC != 0 && CS_TELA_1 != 0 && CS_TELA_2 != 0 && LUZ_DE_FUNDO != 0 && BOTAO_FALAR != 0 &&
++              BOTAO_MENU != 0 && (!VOZ || (MIC_SCK != 0 && MIC_WS != 0 && MIC_SD != 0)), "No IO0 so cabe o RES: ha um capacitor nele.");
++static_assert(!BATERIA || TELA_RESET != 0, "O IO0 le a bateria. Com BATERIA em true, ligue o RES no IO3 e ponha TELA_RESET = 3.");
++static_assert(!DESCOBRIR_FIOS || TELA_RESET != 0, "Para descobrir os fios, ligue os quatro em IO6, IO7, IO1 e IO3 e ponha TELA_RESET = 3.");
 +static_assert(TELA_SCK >= 0 && TELA_MOSI >= 0 && TELA_DC >= 0 && TELA_RESET >= 0 && CS_TELA_1 >= 0 && CS_TELA_2 >= 0, "As telas precisam dos seis pinos.");
 +static_assert(BOTAO_FALAR >= 0, "BOTAO_FALAR precisa de um pino.");
 +static_assert(!VOZ || (MIC_SCK >= 0 && MIC_WS >= 0 && MIC_SD >= 0), "Com VOZ em true, o microfone precisa dos tres pinos.");
@@ -13118,10 +13143,10 @@ index 00000000..d839c9a6
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
 new file mode 100644
-index 00000000..f370aa9c
+index 00000000..4fd72298
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,230 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -13163,7 +13188,7 @@ index 00000000..f370aa9c
 +| SCL | IO6 | os dois displays no mesmo pino |
 +| SDA | IO7 | os dois |
 +| DC | IO1 | os dois |
-+| RES | IO3 | os dois. O LED verde da placa acende junto |
++| RES | IO0 | os dois |
 +| CS do display 1 | IO10 | só ele |
 +| CS do display 2 | IO8 | só ele |
 +| VCC | 3V3 | os dois |
@@ -13181,7 +13206,13 @@ index 00000000..f370aa9c
 +**GND**, sem resistor.
 +
 +- A **gaveta do cartão fica vazia**: ela divide pinos com as telas e o microfone.
-+- Não use TX0, RX0 nem 5V. IO0 já mede a bateria.
++- Não use TX0, RX0 nem 5V, e deixe o **IO3** sem nada: ele acende o LED verde da placa.
++- **No IO0 só cabe o RES.** Ele tem um capacitor, que estraga qualquer sinal rápido.
++- **Quer ver a carga da bateria no display 2?** Quem a mede é o IO0. Neste caso, o RES
++  vai para o IO3, com `TELA_RESET = 3` e `BATERIA = true`, e o LED verde fica aceso.
++  Sem isso a bateria funciona do mesmo jeito, só não aparece a porcentagem.
++- **Já montou com o RES no IO3?** Passe os dois fios para o IO0, ou deixe-os lá e ponha
++  `TELA_RESET = 3`.
 +- Fios de até 15 cm. Com imagem chuviscada, baixe `TELA_MHZ` para 27 ou 20.
 +
 +### Qual fio do display é qual?
@@ -13196,12 +13227,15 @@ index 00000000..f370aa9c
 +3. O fio que você cortou e soldou no pad **P20** é o CS do display 2. No outro cabo, o
 +   CS é o fio da mesma cor.
 +4. Sobram quatro: SCL, SDA, DC e RES. Ligue-os em IO6, IO7, IO1 e IO3 **em qualquer
-+   ordem**, a mesma nos dois displays, e ponha `DESCOBRIR_FIOS = true` no `.ino`.
++   ordem**, a mesma nos dois displays, e ponha `DESCOBRIR_FIOS = true` e
++   `TELA_RESET = 3` no `.ino`. A procura não funciona com o IO0.
 +
 +O sketch então tenta as 24 ordens possíveis, 3 segundos cada. Quando a certa chega,
 +os displays mostram qual pino é qual e pedem que você aperte o botão. Anote, aperte
-+de novo e a instalação segue sozinha. Depois copie os quatro números para o alto do
-+`.ino` e volte para `DESCOBRIR_FIOS = false`.
++de novo e a instalação segue sozinha. Agora que você sabe o nome de cada fio, desligue
++a placa, passe-os para os pinos da tabela, volte para `DESCOBRIR_FIOS = false` e
++`TELA_RESET = 0` e grave de novo. Prefere não mexer mais nos fios? Copie os quatro
++números para o alto do `.ino`: funciona, mas o LED verde fica aceso ou piscando.
 +
 +Se nenhuma das 24 mostrar nada em mais de um minuto e meio, confira VCC, GND e CS.
 +Se estiverem certos, o display pode ter queimado junto com a placa antiga.
@@ -13676,7 +13710,7 @@ index 00000000..a77f854c
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/placa.h b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/placa.h
 new file mode 100644
-index 00000000..eaa69f1d
+index 00000000..86e1f255
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/placa.h
 @@ -0,0 +1,33 @@
@@ -13702,8 +13736,8 @@ index 00000000..eaa69f1d
 +#include <Arduino.h>
 +#include <HWCDC.h>
 +
-+/* Os pinos dos conectores laterais. No T8-C3 o 0 mede a bateria, e nas duas do 11 ao 19 estão a flash e o USB. */
-+constexpr uint64_t PINOS_LIVRES = 1ULL << 1 | 1ULL << 2 | 1ULL << 3 | 1ULL << 4 | 1ULL << 5 | 1ULL << 6 | 1ULL << 7 |
++/* Os pinos dos conectores laterais. No T8-C3 o 0 só serve ao RES (veja o .ino), e nas duas do 11 ao 19 estão a flash e o USB. */
++constexpr uint64_t PINOS_LIVRES = 1ULL << 0 | 1ULL << 1 | 1ULL << 2 | 1ULL << 3 | 1ULL << 4 | 1ULL << 5 | 1ULL << 6 | 1ULL << 7 |
 +                                  1ULL << 8 | 1ULL << 9 | 1ULL << 10 | 1ULL << 20 | 1ULL << 21;
 +/* A porta USB do próprio ESP32-C3. Com "USB CDC On Boot" em Disabled, o padrão, o núcleo do Arduino não a cria. */
 +#if ARDUINO_USB_CDC_ON_BOOT
