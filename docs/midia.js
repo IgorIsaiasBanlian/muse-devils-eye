@@ -41,7 +41,113 @@
     });
   }
 
+  /* Se o vídeo H.264 deste avcC diz qual é o padrão das suas cores. true também quando não dá para saber. */
+  function dizACor(avcC) {
+    const sps = avcC.subarray(8, 8 + (avcC[6] << 8 | avcC[7])).filter((v, i, s) => !(v === 3 && i > 1 && !s[i - 1] && !s[i - 2]));
+    let em = 32;                      // depois do tipo, do perfil e do nível
+    const bits = n => { let v = 0; while (n--) { v = v * 2 + (sps[em >> 3] >> (7 - em % 8) & 1); em++; } return v; };
+    const ue = () => { let n = 0; while (em < sps.length * 8 && !bits(1)) n++; return 2 ** n - 1 + bits(n); };
+    ue();
+    if ([100, 110, 122, 244, 44, 83, 86, 118, 128].includes(sps[1])) {
+      if (ue() === 3) bits(1);
+      ue(); ue(); bits(1);
+      if (bits(1)) return true;       // traz tabelas de escala no meio do caminho
+    }
+    ue();
+    const ordem = ue();
+    if (!ordem) ue(); else if (ordem === 1) { bits(1); ue(); ue(); for (let n = ue(); n > 0; n--) ue(); }
+    ue(); bits(1); ue(); ue();
+    if (!bits(1)) bits(1);
+    bits(1);
+    if (bits(1)) { ue(); ue(); ue(); ue(); }
+    if (!bits(1)) return false;
+    if (bits(1) && bits(8) === 255) bits(32);
+    if (bits(1)) bits(1);
+    return bits(1) === 1;
+  }
+
+  /* O que há num MP4 com vídeo H.264: {codec, avcC, largura, altura, dura, amostras: [{em, bytes, ts, chave}]}, tempos em microssegundos.
+   * null: é outra coisa, e o navegador que toque. */
+  function lerMp4(b) {
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength), tipo = i => String.fromCharCode(...b.subarray(i, i + 4));
+    /* As caixas entre `de` e `ate`: {nome: [[de, ate]...]}, sem o cabeçalho delas. */
+    const caixas = (de, ate) => {
+      const c = {};
+      while (de + 8 <= ate) {
+        let n = v.getUint32(de), h = 8;
+        if (n === 1) { n = Number(v.getBigUint64(de + 8)); h = 16; } else if (!n) n = ate - de;
+        if (n < h || de + n > ate) return c;
+        (c[tipo(de + 4)] ||= []).push([de + h, de + n]);
+        de += n;
+      }
+      return c;
+    };
+    const uma = (dono, ...nomes) => nomes.reduce((c, n) => c && caixas(...c)[n]?.[0], dono), moov = uma([0, b.length], 'moov');
+    const trak = moov && caixas(...moov).trak?.find(t => { const h = uma(t, 'mdia', 'hdlr'); return h && tipo(h[0] + 8) === 'vide'; });
+    const stbl = trak && uma(trak, 'mdia', 'minf', 'stbl'), mdhd = trak && uma(trak, 'mdia', 'mdhd');
+    if (!stbl || !mdhd) return null;
+    const t = caixas(...stbl), avc1 = t.stsd && caixas(t.stsd[0][0] + 8, t.stsd[0][1]).avc1?.[0], dele = avc1 && caixas(avc1[0] + 78, avc1[1]), avcC = dele && dele.avcC?.[0];
+    if (!avcC || dele.colr || !t.stts || !t.stsz || !t.stsc || !(t.stco || t.co64)) return null;
+    const novo = b[mdhd[0]] === 1, escala = v.getUint32(mdhd[0] + (novo ? 20 : 12)), us = n => Math.round(n * 1e6 / escala);
+    /* Uma tabela: `n` linhas de `campos` inteiros, depois de `salto` bytes. */
+    const linhas = (caixa, campos, salto = 4) => Array.from({ length: v.getUint32(caixa[0] + salto) }, (_, i) => Array.from({ length: campos }, (_, k) => caixa[0] + salto + 4 + (i * campos + k) * 4));
+    const fixo = v.getUint32(t.stsz[0][0] + 4), total = v.getUint32(t.stsz[0][0] + 8), chaves = t.stss && new Set(linhas(t.stss[0], 1).map(([i]) => v.getUint32(i) - 1));
+    const elst = uma(trak, 'edts', 'elst'), corte = elst && linhas(elst, b[elst[0]] ? 5 : 3).map(l => (b[elst[0]] ? Number(v.getBigInt64(l[2])) : v.getInt32(l[1]))).find(n => n >= 0) || 0;
+    const amostras = [];
+    let dts = 0;
+    for (const [n, d] of linhas(t.stts[0], 2)) for (let k = v.getUint32(n); k > 0; k--) { amostras.push({ ts: dts }); dts += v.getUint32(d); }
+    if (!total || amostras.length !== total) return null;
+    let i = 0;
+    if (t.ctts) for (const [n, d] of linhas(t.ctts[0], 2)) for (let k = v.getUint32(n); k > 0 && i < total; k--) amostras[i++].ts += v.getInt32(d);
+    const blocos = t.stco ? linhas(t.stco[0], 1).map(([p]) => v.getUint32(p)) : Array.from({ length: v.getUint32(t.co64[0][0] + 4) }, (_, k) => Number(v.getBigUint64(t.co64[0][0] + 8 + k * 8)));
+    const grupos = linhas(t.stsc[0], 3).map(l => l.map(p => v.getUint32(p)));
+    i = 0;
+    blocos.forEach((em, k) => {
+      const g = grupos.findLast(l => l[0] <= k + 1);
+      for (let n = g ? g[1] : 0; n > 0 && i < total; n--, i++) {
+        const bytes = fixo || v.getUint32(t.stsz[0][0] + 12 + i * 4);
+        Object.assign(amostras[i], { em, bytes, ts: us(amostras[i].ts - corte), chave: !chaves || chaves.has(i) });
+        em += bytes;
+      }
+    });
+    if (i < total || amostras.some(a => a.em + a.bytes > b.length)) return null;
+    const c = b.slice(...avcC), hex = n => c[n].toString(16).padStart(2, '0');
+    return { codec: `avc1.${hex(1)}${hex(2)}${hex(3)}`, avcC: c, largura: v.getUint16(avc1[0] + 24), altura: v.getUint16(avc1[0] + 26), dura: us(dts), amostras };
+  }
+
+  /* Os mesmos quadros que deVideo() pega, sem pular de um ponto a outro do vídeo, que é o que demora. null: este arquivo ou este
+   * navegador não permite. */
+  async function decodificar(arquivo, avisar) {
+    if (!window.VideoDecoder) return null;
+    const bytes = new Uint8Array(await arquivo.arrayBuffer()), mp4 = lerMp4(bytes);
+    /* Um vídeo pequeno que não diz o padrão das cores, como os do Muse, o navegador toca em BT.601. Os outros ficam com ele. */
+    if (!mp4 || mp4.altura > 576 || dizACor(mp4.avcC)) return null;
+    const cor = { matrix: 'smpte170m', primaries: 'smpte170m', transfer: 'smpte170m', fullRange: false };
+    const config = { codec: mp4.codec, codedWidth: mp4.largura, codedHeight: mp4.altura, description: mp4.avcC, colorSpace: cor };
+    if (!(await VideoDecoder.isConfigSupported(config).catch(() => ({}))).supported) return null;
+    const total = Math.min(QUADROS_MAX, Math.max(1, Math.round(mp4.dura / 1000 / PASSO))), tempos = mp4.amostras.map(a => a.ts).sort((a, b) => a - b);
+    const quer = Array.from({ length: total }, (_, i) => Math.max(tempos[0], tempos.findLast(t => t <= Math.min(mp4.dura - 1000, (i + 0.5) * PASSO * 1000)) ?? 0)), feitos = new Map();
+    let falha = null;
+    const d = new VideoDecoder({
+      output(q) {
+        try {
+          if (quer.includes(q.timestamp)) { feitos.set(q.timestamp, quadrado(q, q.displayWidth, q.displayHeight)); if (avisar) avisar(feitos.size / total); }
+        } finally { q.close(); }
+      },
+      error(e) { falha = e; },
+    });
+    try {
+      d.configure(config);
+      for (const a of mp4.amostras) d.decode(new EncodedVideoChunk({ type: a.chave ? 'key' : 'delta', timestamp: a.ts, data: bytes.subarray(a.em, a.em + a.bytes) }));
+      await d.flush();
+    } catch (e) { falha = e; }
+    if (d.state !== 'closed') d.close();
+    return falha || quer.some(t => !feitos.has(t)) ? null : { quadros: quer.map(t => feitos.get(t)), ms: NA_PLACA };
+  }
+
   async function deVideo(arquivo, avisar) {
+    const direto = await decodificar(arquivo, avisar).catch(() => null);
+    if (direto) return direto;
     const v = document.createElement('video'), url = URL.createObjectURL(arquivo);
     v.muted = true;
     v.playsInline = true;

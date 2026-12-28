@@ -268,6 +268,9 @@
     return { x, y, l, a, cel };
   }
 
+  /* Muda quando o mesmo avatar passa a sair diferente daqui: o que ficou pronto no navegador é então refeito. */
+  const RECEITA = 1;
+
   const reduzidos = new WeakMap();    // recorte → {chave, movimentos}: refazer só o rosto ou o nome não reduz tudo de novo
   function reduz(rec, q, m, detalhe) {
     const chave = `${q.escala}|${q.cx}|${q.pe}|${q.chao}|${detalhe}`, k = `${m.dx || 0}|${m.dy || 0}|${m.sx || 1}|${m.sy || 1}|${m.giro || 0}`;
@@ -278,7 +281,7 @@
   }
 
   /* projeto: {nome, fontes: {clipe: {quadros: [recorte], ms}}, neutro, caixa, rosto, achados, trocas: {estado: {quadros, ms, caixa}},
-   * ajustes, espaco, nivel, desistir}. Começa a tentar os tamanhos do `nivel`, que é o que serviu da última vez. Volta {bytes,
+   * ajustes, espaco, nivel, desistir}. Fica com o maior tamanho que cabe, e começa a procurar pelo `nivel`, que é o que serviu da última vez. Volta {bytes,
    * origem: {estado: 'muse' | 'criada' | 'sua'}, nivel}, ou null se desistir() disse que sim no meio. */
   async function criar(projeto, avisar) {
     const { fontes, neutro, rosto, achados, trocas, ajustes } = projeto, q0 = enquadrar(projeto.caixa, ajustes);
@@ -304,6 +307,7 @@
     const usa = { fechados: vivo && rosto.temOlhos && achados && achados.fechados ? doVideo(achados.fechados, achados.janelas.olhos) : null,
       bocas: vivo && rosto.temBoca && achados && achados.bocas ? achados.bocas.map(a => doVideo(a, achados.janelas.boca)) : null };
 
+    let bom = null, naoCabe = -1;     // o melhor que já coube, e o último nível que não
     for (let nivel = projeto.nivel || 0; nivel < NIVEIS.length;) {
       const conta = NIVEIS[nivel], cenas = [], origem = {}, toca = Object.fromEntries(Muse.ESTADOS.map(e => [e, []])), clipes = [], passos = [], remendos = [];
       /* Uma cena são os quadros que se seguem, e o grupo das cores: {grupo, quadros: [{rec, q, m, ms}]}. */
@@ -440,12 +444,18 @@
       const bytes = Muse.montar({ nome: projeto.nome, paletas, quadros, remendos, passos, clipes, toca });
       avisar((nivel + 1) / (nivel + 1.5));
       await respira();
-      if (bytes.length <= projeto.espaco) return { bytes, origem, nivel };
+      if (bytes.length <= projeto.espaco) {
+        bom = { bytes, origem, nivel };
+        if (--nivel > naoCabe) continue;   // talvez um maior também caiba
+        return bom;
+      }
+      if (bom) return bom;
+      naoCabe = nivel;
       const sobra = bytes.length / projeto.espaco;   // muito acima, não adianta tentar os vizinhos
       nivel = Math.max(nivel + 1, Math.min(NIVEIS.length - 1, nivel + (sobra > 1.7 ? 4 : sobra > 1.35 ? 2 : 1)));
     }
     throw new Error('O avatar não coube na memória da placa.');
   }
 
-  Object.assign(Muse, { criar, MOVIMENTOS, CLIPES, tipico });
+  Object.assign(Muse, { criar, RECEITA, MOVIMENTOS, CLIPES, tipico });
 })(window.Muse);

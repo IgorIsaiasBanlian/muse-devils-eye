@@ -1,4 +1,6 @@
-/* O que já veio da placa fica neste navegador: a captura leva minutos, e recarregar a página não pode custar outra. */
+/* O que já veio da placa fica neste navegador: a captura leva minutos, e recarregar a página não pode custar outra.
+ * captura: {revisao, nome, arquivos: {clipe: Blob}}, como veio do Muse. nome: o que a pessoa escreveu. projeto: o avatar pronto e
+ * o que foi ajustado nele (lembrar(), em app.js), para a página abrir sem refazer nada. */
 'use strict';
 
 (function (Muse) {

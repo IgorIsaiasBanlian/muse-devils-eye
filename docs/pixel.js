@@ -88,7 +88,7 @@
       cheio[c] = n;
       media[c * 3] = l / n; media[c * 3 + 1] = a / n; media[c * 3 + 2] = b / n;
     }
-    const peso = new Float32Array(N), cores = new Uint32Array(N);
+    const peso = new Float32Array(N), cores = new Uint32Array(N), pl = new Float32Array(N), pa = new Float32Array(N), pb = new Float32Array(N);
     for (let c = 0; c < CELULAS; c++) {
       const n = cheio[c];
       if (!n) continue;
@@ -98,6 +98,7 @@
         const p = pontos[de + (j >> 2) * G + (j & 3)];
         if (p >>> 24 < 128) continue;
         const k = ks[c * N + i], u = LAB[k] - ml, v = LAB[k + 1] - ma, w = LAB[k + 2] - mb;
+        pl[i] = LAB[k]; pa[i] = LAB[k + 1]; pb[i] = LAB[k + 2];
         cores[i++] = p;
         r += p & 255; g += p >> 8 & 255; b += p >> 16 & 255;
         longe = Math.max(longe, u * u + v * v + w * w);
@@ -110,16 +111,13 @@
       }
       vl /= vn; va /= vn; vb /= vn;
       let soma = 0;
-      for (let j = 0; j < n; j++) { const k = ks[c * N + j]; soma += peso[j] = reta(LAB[k] - vl, LAB[k + 1] - va, LAB[k + 2] - vb); }
+      for (let j = 0; j < n; j++) soma += peso[j] = reta(pl[j] - vl, pa[j] - va, pb[j] - vb);
       for (let j = 0; j < n; j++) peso[j] = 1 + detalhe * peso[j] * n / (soma + 0.001 * n);
       let melhor = 1e9, qual = 0;
       for (let h = 0; h < n; h++) {
-        const kh = ks[c * N + h];
+        const hl = pl[h], ha = pa[h], hb = pb[h];
         let s = 0;
-        for (let j = 0; j < n && s < melhor; j++) {
-          const k = ks[c * N + j];
-          if (k !== kh) s += peso[j] * reta(LAB[k] - LAB[kh], LAB[k + 1] - LAB[kh + 1], LAB[k + 2] - LAB[kh + 2]);
-        }
+        for (let j = 0; j < n && s < melhor; j++) s += peso[j] * reta(pl[j] - hl, pa[j] - ha, pb[j] - hb);
         if (s < melhor) { melhor = s; qual = h; }
       }
       saida[c] = cores[qual];

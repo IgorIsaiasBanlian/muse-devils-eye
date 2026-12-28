@@ -183,13 +183,14 @@
     for (let y = inteiro(my - v * 0.7); y <= by + v * 0.45; y += passo) for (let x = inteiro(mx - v * 1.1); x <= mx + v * 1.1; x += passo) {
       if (x >= 0 && y >= 0 && x < M && y < M) pontos.push([x, y, base[(y * M + x) * 3], base[(y * M + x) * 3 + 1], base[(y * M + x) * 3 + 2]]);
     }
+    const plano = Int32Array.from(pontos.flat());   // é a conta mais repetida da página
     const custo = (rgb, dx, dy, ate) => {
       let s = 0;
-      for (const [x, y, r, g, b] of pontos) {
-        const u = x + dx, w = y + dy;
+      for (let i = 0; i < plano.length; i += 5) {
+        const u = plano[i] + dx, w = plano[i + 1] + dy;
         if (u < 0 || w < 0 || u >= M || w >= M) { s += TETO; continue; }
         const k = (w * M + u) * 3;
-        s += Math.min(TETO, (Math.abs(rgb[k] - r) + Math.abs(rgb[k + 1] - g) + Math.abs(rgb[k + 2] - b)) / 3);
+        s += Math.min(TETO, (Math.abs(rgb[k] - plano[i + 2]) + Math.abs(rgb[k + 1] - plano[i + 3]) + Math.abs(rgb[k + 2] - plano[i + 4])) / 3);
         if (s > ate) return s;
       }
       return s;

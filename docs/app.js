@@ -4,7 +4,7 @@
 (function (Muse) {
   const $ = id => document.getElementById(id);
   const ROTULO = { foto: 'Imagem', idle: 'Parado', waking: 'Acordando', working: 'Trabalhando', making_something: 'Criando algo', waiting_for_subagents: 'Esperando', milestone_level_up: 'Conquista' };
-  const CONECTE = 'Conecte a placa para capturar.';
+  const CONECTE = 'Conecte a placa para capturar.', PADRAO = 'Meu avatar';
   const ORIGEM = { muse: 'do Muse', criada: 'criada aqui', sua: 'trocada por você' };
   /* A ordem dos desenhos na folha de poses, e o pedido que a descreve. */
   const FOLHA = ['listening', 'speaking', 'happy', 'thinking', 'error', 'off'];
@@ -18,6 +18,8 @@
   let brutas = {};                    // {clipe: {quadros, ms}}, como vieram
   let arquivos = {};                  // {clipe: Blob}
   let projeto = null, pronto = null, trocasBrutas = {}, daFonte = ORIGEM.muse;
+  let trocasArquivos = {};            // {estado: {blob, folha}}, de onde vieram as poses trocadas
+  let captura = null;                 // a captura aberta, numa chave; null com outra fonte, que não fica guardada
   let vez = 0;
   let ocupada = '';                   // o que a placa está fazendo pelo cabo, uma coisa por vez
 
@@ -128,6 +130,7 @@
       const id = await placa.identidade(nota), lista = Muse.Placa.lista(id), revisao = String(id.result && id.result.updated_ms);
       if (!lista.length) throw new Error('O seu Muse não tem um avatar próprio, ou ele ainda está sendo criado. Escolha um no app Muse e tente de novo.');
       const guardado = await Muse.guarda.ler('captura'), jaTem = guardado && guardado.revisao === revisao ? guardado.arquivos : {}, veio = {};
+      const nome = id.result && typeof id.result.name === 'string' ? id.result.name.slice(0, 28) : '';
       const linhas = lista.map(a => linhaDeArquivo(a.nome));
       /* Um arquivo que falhou volta para a fila: quase sempre foi só um tropeço da conexão. */
       const fila = lista.map((a, i) => ({ ...a, linha: linhas[i], vezes: 0 }));
@@ -138,7 +141,7 @@
         try {
           veio[a.nome] = jaTem[a.nome] || await comTipo(await placa.arquivo(a.caminho, a.linha.andou));
           a.linha.chegou(veio[a.nome]);
-          await Muse.guarda.por('captura', { revisao, arquivos: veio });
+          await Muse.guarda.por('captura', { revisao, nome, arquivos: veio });
         } catch (e) {
           if (!placa) throw e;
           a.linha.falhou(e);
@@ -147,9 +150,7 @@
       }
       if (!veio.idle && !veio.foto) throw new Error('Nenhum arquivo do avatar chegou. Tente de novo com a placa mais perto do roteador.');
       nota('Captura completa.');
-      const nome = id.result && typeof id.result.name === 'string' ? id.result.name.slice(0, 28) : '';
-      if (nome) $('nome').value = nome;
-      await comecar(veio);
+      await comecarCaptura({ revisao, nome, arquivos: veio });
     } catch (e) {
       erro('erroFonte', e);
     }
@@ -175,7 +176,7 @@
     try {
       const pacote = new Muse.Pacote(new Uint8Array(await f.arrayBuffer()));
       pronto = { bytes: pacote.bytes, pacote };
-      projeto = null;
+      projeto = captura = null;
       arquivos = {};
       vez++;                          // larga o que ainda estivesse sendo criado
       $('andamento').hidden = $('exemplo').hidden = true;
@@ -188,9 +189,26 @@
     } catch (x) { erro('erroFonte', x); }
   };
 
+  /* Os quadros de cada arquivo: {clipe: {quadros, ms}}. */
+  async function abrirTodos(novos) {
+    const abertas = {}, iguais = new Map(), lista = Object.entries(novos).filter(([nome]) => nome !== 'foto' || !novos.idle);   // a foto só serve quando não há vídeo dela parada
+    const quanto = lista.map(() => 0), andou = (i, v) => { quanto[i] = v; $('andamento').value = quanto.reduce((a, b) => a + b) / lista.length * 0.5; };
+    await Promise.all(lista.map(async ([nome, blob], i) => {
+      const chave = `${blob.size} ${Muse.crc32(new Uint8Array(await blob.arrayBuffer()))}`;    // o Muse repete vídeos com nomes diferentes
+      if (!iguais.has(chave)) iguais.set(chave, Muse.abrir(blob, v => andou(i, v)));
+      try { abertas[nome === 'foto' ? 'idle' : nome] = await iguais.get(chave); } catch (e) {
+        if (nome === 'idle' && novos.foto) abertas.idle = await Muse.abrir(novos.foto);
+        else if (nome === 'idle' || nome === 'foto') throw e;
+      }
+      andou(i, 1);
+    }));
+    return abertas;
+  }
+
   /* Abre os arquivos e prepara o projeto. */
-  async function comecar(novos, de = ORIGEM.muse) {
-    const abertas = {}, velhos = arquivos, iguais = new Map();
+  async function comecar(novos, de = ORIGEM.muse, qual = null) {
+    const velhos = arquivos;
+    let abertas;
     arquivos = novos;
     vez++;                            // o que estava sendo criado não interessa mais
     erro('erroEnvio');
@@ -198,17 +216,7 @@
     $('porque').hidden = false;
     $('porque').textContent = 'Abrindo os arquivos';
     try {
-      const lista = Object.entries(novos).filter(([nome]) => nome !== 'foto' || !novos.idle);   // a foto só serve quando não há vídeo dela parada
-      const quanto = lista.map(() => 0), andou = (i, v) => { quanto[i] = v; $('andamento').value = quanto.reduce((a, b) => a + b) / lista.length * 0.5; };
-      await Promise.all(lista.map(async ([nome, blob], i) => {
-        const chave = `${blob.size} ${Muse.crc32(new Uint8Array(await blob.arrayBuffer()))}`;    // o Muse repete vídeos com nomes diferentes
-        if (!iguais.has(chave)) iguais.set(chave, Muse.abrir(blob, v => andou(i, v)));
-        try { abertas[nome === 'foto' ? 'idle' : nome] = await iguais.get(chave); } catch (e) {
-          if (nome === 'idle' && novos.foto) abertas.idle = await Muse.abrir(novos.foto);
-          else if (nome === 'idle' || nome === 'foto') throw e;
-        }
-        andou(i, 1);
-      }));
+      abertas = await abrirTodos(novos);
     } catch (e) {
       if (arquivos !== novos) return;
       arquivos = velhos;              // fica o avatar que já estava na página
@@ -221,8 +229,10 @@
     $('porque').textContent = placa ? '' : CONECTE;
     $('exemplo').hidden = true;
     daFonte = de;
+    captura = qual;
     brutas = abertas;
     trocasBrutas = {};
+    trocasArquivos = {};
     $('nome').disabled = false;
     document.body.classList.remove('salvo');
     projeto = { trocas: {}, fontes: {} };
@@ -230,6 +240,69 @@
     if (arquivos !== novos) return;
     esperar(false);
     await refazer();
+  }
+
+  const chaveDe = c => JSON.stringify([c.revisao, Object.entries(c.arquivos).map(([nome, blob]) => [nome, blob.size])]);
+
+  /* A captura, com o nome que a pessoa deu a ela, ou o que veio do Muse. */
+  async function comecarCaptura(c) {
+    $('nome').value = await Muse.guarda.ler('nome') || c.nome || PADRAO;
+    await comecar(c.arquivos, ORIGEM.muse, chaveDe(c));
+  }
+
+  /* O avatar pronto, e o que é preciso para continuar dele. */
+  async function lembrar() {
+    if (!captura || !projeto || !pronto) return;
+    const { neutro, caixa, rosto, marcada, nivel } = projeto;
+    await Muse.guarda.por('projeto', {
+      receita: Muse.RECEITA, captura, bytes: pronto.bytes, origem: projeto.origem, trocas: trocasArquivos, neutro, caixa, rosto, marcada, nivel,
+      controles: Object.fromEntries(CONTROLES.map(c => [c, $(c).value])), conta: $('contaRosto').textContent, notas: NOTAS.filter(n => !$(n).hidden),
+    });
+  }
+
+  /* Volta ao avatar que já estava pronto. Os vídeos só são abertos se alguém mexer nele, em acordar(). false: não há um desta
+   * captura, ou a pessoa abriu outro enquanto este vinha. */
+  async function voltar(c) {
+    const g = await Muse.guarda.ler('projeto'), nome = await Muse.guarda.ler('nome') || c.nome || PADRAO;
+    if (!g || g.captura !== chaveDe(c) || projeto || pronto) return false;
+    const pacote = g.receita === Muse.RECEITA ? new Muse.Pacote(Muse.renomear(g.bytes, nome)) : null;
+    arquivos = c.arquivos;
+    captura = g.captura;
+    trocasArquivos = g.trocas;
+    projeto = { dorme: true, trocas: {}, fontes: {}, origem: g.origem, neutro: g.neutro, caixa: g.caixa, rosto: g.rosto, marcada: g.marcada, nivel: pacote ? g.nivel : 0 };
+    for (const k of CONTROLES) $(k).value = g.controles[k];
+    for (const n of NOTAS) $(n).hidden = !g.notas.includes(n);
+    $('temOlhos').checked = g.rosto.temOlhos;
+    $('temBoca').checked = g.rosto.temBoca;
+    $('contaRosto').textContent = g.conta;
+    $('nome').value = nome;
+    $('exemplo').hidden = true;
+    enquadrarRosto();
+    mostrarRosto();
+    esperar(false);
+    if (pacote) {
+      pronto = { bytes: pacote.bytes, pacote };
+      mostrarOrigem();
+      mostrarPronto();
+    } else refazer();                 // a página mudou o jeito de desenhar: vale o que foi ajustado, e o resto sai de novo
+    return true;
+  }
+
+  /* Abre os vídeos de um avatar que voltou pronto. */
+  function acordar() {
+    const p = projeto;
+    return p.acordando ||= (async () => {
+      const abertas = await abrirTodos(arquivos);
+      for (const [estado, { blob, folha }] of Object.entries(trocasArquivos)) {
+        const f = trocasBrutas[estado] || { ...await Muse.abrir(blob), folha };
+        if (projeto === p && trocasArquivos[estado]?.blob === blob) trocasBrutas[estado] = f;
+      }
+      if (projeto !== p) return;
+      brutas = abertas;
+      let corte;
+      do { corte = numero('corte'); await recortarTudo(); } while (projeto === p && corte !== numero('corte'));   // os ajustes não esperam por isto
+      p.dorme = false;
+    })().catch(e => { p.acordando = null; throw e; });
   }
 
   /* Enquanto um avatar abre, as etapas dele esperam. */
@@ -242,6 +315,7 @@
 
   /* ---- 3: recorte, rosto e tamanho ---- */
 
+  const CONTROLES = ['zoom', 'altura', 'detalhe', 'corte'], NOTAS = ['notaRosto', 'notaFundo'];
   const numero = id => Number($(id).value), respira = () => new Promise(r => setTimeout(r));
 
   function recortar(fonte) {
@@ -270,7 +344,8 @@
       $('notaRosto').hidden = p.rosto.certo;
     }
     await respira();
-    enquadrarRosto();
+    if (projeto !== p) return;
+    if (!p.dorme) enquadrarRosto();   // quem está mexendo no rosto continua vendo o mesmo pedaço
     procurarRosto();
   }
 
@@ -329,7 +404,7 @@
     $('notaRosto').hidden = true;
     mostrarRosto();
     clearTimeout(relogio);
-    relogio = setTimeout(() => { procurarRosto(); refazer(); }, 300);
+    relogio = setTimeout(refazerRosto, 300);
   }
   $('neutro').onclick = e => {
     const b = $('neutro').getBoundingClientRect();
@@ -341,9 +416,17 @@
     e.preventDefault();
     marcar(de.x + d[0], de.y + d[1]);
   };
-  for (const c of ['temOlhos', 'temBoca']) $(c).onchange = () => { projeto.rosto[c] = $(c).checked; procurarRosto(); logo(); };
+  /* Quem ainda dorme procura o rosto ao acordar. */
+  function refazerRosto() { if (!projeto.dorme) procurarRosto(); refazer(); }
+  for (const c of ['temOlhos', 'temBoca']) $(c).onchange = () => { projeto.rosto[c] = $(c).checked; refazerRosto(); };
   for (const c of ['zoom', 'altura', 'detalhe']) $(c).oninput = () => logo();
-  $('corte').onchange = async () => { esperar(true); await recortarTudo(); esperar(false); refazer(); };
+  $('corte').onchange = async () => {
+    if (projeto.dorme) { refazer(); return; }
+    esperar(true);
+    await recortarTudo();
+    esperar(false);
+    refazer();
+  };
 
   let relogio;
   function logo() { clearTimeout(relogio); relogio = setTimeout(refazer, 250); }
@@ -381,12 +464,13 @@
       try {
         const nova = await Muse.abrir(f);
         trocasBrutas[estado] = nova;
+        trocasArquivos[estado] = { blob: f };
         recortarTroca(estado, nova);
       } catch (e) { erro('erroPose', e); }
       esperar(false);
       await refazer();
     };
-    desfazer.onclick = () => { delete trocasBrutas[estado]; delete projeto.trocas[estado]; refazer(); };
+    desfazer.onclick = () => { delete trocasBrutas[estado]; delete trocasArquivos[estado]; delete projeto.trocas[estado]; refazer(); };
 
     const l = document.createElement('label'), r = document.createElement('input'), s = document.createElement('span');
     l.style.setProperty('--cor', Muse.CORES[estado]);
@@ -426,7 +510,8 @@
       for (const [i, estado] of FOLHA.entries()) {
         const c = Muse.tela(Math.floor(l), Math.floor(a));
         c.getContext('2d').drawImage(b, (i % 3) * l, (i / 3 | 0) * a, l, a, 0, 0, c.width, c.height);
-        trocasBrutas[estado] = { ...await Muse.abrir(await new Promise(r => c.toBlob(r))), folha: true };
+        trocasArquivos[estado] = { blob: await new Promise(r => c.toBlob(r)), folha: true };
+        trocasBrutas[estado] = { ...await Muse.abrir(trocasArquivos[estado].blob), folha: true };
         recortarTroca(estado, trocasBrutas[estado]);
       }
       nivelarFolha();
@@ -447,23 +532,32 @@
     pronto = null;
     mostrarPlaca();
     try {
+      if (projeto.dorme) await acordar();
+      if (minha !== vez) return;
       const r = await Muse.criar({
-        ...projeto, nome: $('nome').value.trim() || 'Meu avatar', espaco: placa && placa.estado ? Math.min(Muse.ESPACO, placa.estado.room) : Muse.ESPACO,
+        ...projeto, nome: $('nome').value.trim() || PADRAO, espaco: placa && placa.estado ? Math.min(Muse.ESPACO, placa.estado.room) : Muse.ESPACO,
         ajustes: { zoom: numero('zoom') / 100, altura: numero('altura'), detalhe: numero('detalhe') / 10 },
         desistir: () => minha !== vez,
       }, v => { if (minha === vez) $('andamento').value = Math.max($('andamento').value, v); });
       if (!r || minha !== vez) return;
-      projeto.nivel = Math.max(0, r.nivel - 1);   // um a menos, para o caso de agora caber mais
+      projeto.nivel = r.nivel;
+      projeto.origem = r.origem;
       pronto = { bytes: r.bytes, pacote: new Muse.Pacote(r.bytes) };
-      for (const [estado, c] of Object.entries(cartoes)) {
-        c.de.textContent = r.origem[estado] === 'muse' ? daFonte : ORIGEM[r.origem[estado]];
-        c.desfazer.hidden = r.origem[estado] !== 'sua';
-      }
+      mostrarOrigem();
       mostrarPronto();
+      lembrar();
     } catch (e) {
       if (minha === vez) erro('erroEnvio', e);
     }
     if (minha === vez) $('andamento').hidden = true;
+  }
+
+  function mostrarOrigem() {
+    for (const [estado, c] of Object.entries(cartoes)) {
+      const o = projeto.origem[estado];
+      c.de.textContent = o === 'muse' ? daFonte : ORIGEM[o];
+      c.desfazer.hidden = o !== 'sua';
+    }
   }
 
   function mostrarPronto() {
@@ -474,6 +568,8 @@
     mostrarPlaca();
   }
 
+  /* O nome fica guardado a cada letra: fechar a página não pode custar outro. */
+  $('nome').oninput = () => { if (captura) Muse.guarda.por('nome', $('nome').value.trim()); };
   $('nome').onchange = () => { if (pronto) { pronto = { bytes: Muse.renomear(pronto.bytes, $('nome').value.trim()) }; pronto.pacote = new Muse.Pacote(pronto.bytes); mostrarPronto(); } else refazer(); };
   $('salvar').onclick = () => { if (pronto) baixar(new Blob([pronto.bytes]), `${pronto.pacote.nome.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'avatar'}.museavatar`); };
   $('enviar').onclick = async () => {
@@ -498,7 +594,7 @@
     try { await placa.apagar(); $('resultado').textContent = 'A placa voltou ao personagem original do Muse.'; } catch (e) { erro('erroEnvio', e); }
     mostrarPlaca();
   };
-  $('esquecer').onclick = async () => { await Muse.guarda.limpar(); $('resultado').textContent = 'A captura foi apagada deste navegador.'; };
+  $('esquecer').onclick = async () => { captura = null; await Muse.guarda.limpar(); $('resultado').textContent = 'A captura foi apagada deste navegador.'; };
 
   $('semSerial').hidden = Muse.Placa.existe();
   $('conectar').disabled = !Muse.Placa.existe();
@@ -510,10 +606,12 @@
     await comecar({ idle: blob }, 'do exemplo');
     $('exemplo').hidden = arquivos.idle !== blob;
   }
-  Muse.guarda.ler('captura').then(g => {
+  Muse.guarda.ler('captura').then(async g => {
     if (projeto || pronto) return;
     if (!g || !(g.arquivos.idle || g.arquivos.foto)) { mostrarExemplo(); return; }
+    const jaVeio = await voltar(g).catch(() => { projeto = pronto = null; return false; });
+    if (!jaVeio && (projeto || pronto)) return;
     for (const [nome, blob] of Object.entries(g.arquivos)) linhaDeArquivo(nome).chegou(blob);
-    comecar(g.arquivos).catch(e => { erro('erroFonte', e); mostrarExemplo(); });
+    if (!jaVeio) comecarCaptura(g).catch(e => { erro('erroFonte', e); mostrarExemplo(); });
   });
 })(window.Muse);
