@@ -4,6 +4,21 @@
 novos, das placas. O que toca em código compartilhado está abaixo, sempre atrás
 de uma opção de configuração. Nas outras placas do SDK essas opções ficam desligadas.
 
+## Desde a 1.7.0, para a fonte, a saúde, o calor e o microfone
+
+| Arquivo | Mudança | Opção |
+| --- | --- | --- |
+| `components/muse/muse_text.c`, `.h` | `muse_text_draws()`: a placa diz o que as fontes dela desenham, e só isso passa. Sem essa chamada, tudo é como antes | nenhuma outra placa a chama |
+| `components/muse/fonts/muse_font_pt_full_*.c`, `muse_font_clock_48.c`, `LICENSE-fontawesome.txt`, `tools/muse/gen_pt_full_font.sh` | novos: as fontes, a licença dos símbolos e quem as gera | `MUSE_PT_FULL_FONT` |
+| `components/muse/muse_lang.c`, `Kconfig`, `CMakeLists.txt` | escolhem a fonte nova no lugar da portuguesa de 26 letras | `MUSE_PT_FULL_FONT` |
+| `components/muse/muse_flash_avatar.c` | o quadro na RAM passa de 16 para 10 KB. O desenho é idêntico, conferido em 419 telas de três avatares | `MUSE_AVATAR_FLASH` |
+| `main/cardis_health.c`, `boards/ll_cardis_m/cardis_health*` | novos: a contagem de reinícios | `MUSE_CARDIS` |
+| `main/noise_control.cpp`, `main/app.c` | `device.health` ganha campos, o comando `health.reset_counters` e uma chamada ao ligar | `MUSE_CARDIS` |
+| `main/cardis_wifi.c`, `boards/ll_cardis_m/` | o Wi-Fi descansa entre as conversas | `wifi_rest`, só na Super Mini |
+| `devices/sdkconfig.muse-lilygo-t8-c3` | watchdogs ligados, pilha de desenho de 4 KB, sem a Montserrat 48 | a placa |
+
+Em `device.health` e `panel.status` só entraram campos: nenhum mudou de nome nem saiu.
+
 ## Desde a 1.6.1, para o avatar em alta resolução e o menu na tela redonda
 
 | Arquivo | Mudança | Opção |

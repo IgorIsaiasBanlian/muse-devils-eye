@@ -187,23 +187,27 @@
   }
 
   /* Troca cada quadradinho pelo número da cor mais próxima. Um que só mudou por ruído fica com a cor que tinha: não
-   * cintila, e o arquivo encolhe. `antes` é o resultado do quadro anterior, {num, de}: a cor de cada um, e o que havia
-   * na imagem quando ela foi escolhida. Sem comparar com isso, uma cor velha ficaria para trás do que se mexe. */
+   * cintila, e o arquivo encolhe. `antes` é o resultado do quadro anterior, {num, de, espera}: a cor de cada um, o que havia na
+   * imagem quando ela foi escolhida, e há quantos quadros ela já não é a mais próxima. O ruído vai e volta. O que mudou de
+   * verdade não volta, e a cor velha seria um rastro: o branco do olho na pele, quando a cabeça vira. */
+  const RUIDO = 0.04, PACIENCIA = 1;
   function mapear(cel, tab, antes, firmeza) {
-    const num = new Uint8Array(CELULAS), de = new Uint32Array(CELULAS);
+    const num = new Uint8Array(CELULAS), de = new Uint32Array(CELULAS), espera = new Uint8Array(CELULAS);
     for (let c = 0; c < CELULAS; c++) {
       if (!cel[c] || (c % LADO - MEIO + 0.5) ** 2 + ((c / LADO | 0) - MEIO + 0.5) ** 2 > 60.5 * 60.5) continue;   // fora do círculo não se vê
       const r = tab.achar(cel[c]);
       if (antes) {
         const velho = antes.num[c], d = r.d[velho] - r.d[r.m];
-        if (d < firmeza * 0.3 || (d < firmeza * 1.5 && antes.de[c] && longe(antes.de[c], cel[c]) < firmeza)) { num[c] = velho; de[c] = antes.de[c] || cel[c]; continue; }
+        espera[c] = d < 0.012 ? 0 : antes.espera[c] + 1;
+        if (espera[c] <= PACIENCIA && (d < firmeza * 0.3 || (d < firmeza * 1.5 && antes.de[c] && longe(antes.de[c], cel[c]) < Math.min(firmeza, RUIDO)))) { num[c] = velho; de[c] = antes.de[c] || cel[c]; continue; }
+        espera[c] = 0;
       }
       /* Entre duas cores quase iguais, a do vizinho: uma área lisa fica lisa. */
       const oeste = c % LADO ? num[c - 1] : 0, norte = c >= LADO ? num[c - LADO] : 0, folga = r.d[r.m] + firmeza * 0.25;
       num[c] = oeste && r.d[oeste] < folga ? oeste : norte && r.d[norte] < folga ? norte : r.m;
       de[c] = cel[c];
     }
-    return { num, de };
+    return { num, de, espera };
   }
   const longe = (p, q) => {
     const a = chave(p & 255, p >> 8 & 255, p >> 16 & 255) * 3, b = chave(q & 255, q >> 8 & 255, q >> 16 & 255) * 3;

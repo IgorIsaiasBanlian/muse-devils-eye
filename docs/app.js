@@ -265,7 +265,7 @@
     p.neutro = parado[parado.length > 2 ? Muse.tipico(parado) : 0];
     p.caixa = caixaDe(p.neutro);
     if (!p.rosto) {
-      p.rosto = Muse.achar(p.neutro, p.caixa);
+      p.rosto = Muse.achar(p.neutro, p.caixa, parado);
       $('temOlhos').checked = $('temBoca').checked = true;
       $('notaRosto').hidden = p.rosto.certo;
     }
@@ -290,7 +290,12 @@
   function procurarRosto() {
     const f = projeto.fontes, r = projeto.rosto, vivo = f.idle.quadros.length > 1;
     projeto.achados = vivo ? Muse.procurar(projeto.neutro, r, f) : null;
-    if (projeto.achados && projeto.achados.meio && !projeto.marcada) r.boca = projeto.achados.meio;   // a pessoa não corrigiu: vale onde a boca se mexe
+    /* A pessoa não corrigiu, e o traço da boca não foi achado, ou está longe de onde ela se mexe: vale onde ela se mexe. */
+    const m = projeto.achados && projeto.achados.meio;
+    if (m && !projeto.marcada && (!r.traco || Math.hypot(m.x - r.boca.x, m.y - r.boca.y) > r.vao * 0.25)) {
+      r.boca = m;
+      projeto.achados = Muse.procurar(projeto.neutro, r, f);
+    }
     const a = projeto.achados, dela = (tem, achado, feminino) => (!tem ? 'não mexe' : achado ? `do vídeo ${ROTULO[achado.clipe]}` : feminino ? 'desenhada aqui' : 'desenhados aqui');
     $('contaRosto').textContent = `Olhos fechados: ${dela(r.temOlhos, a && a.fechados)}. Boca aberta: ${dela(r.temBoca, a && a.bocas && a.bocas.at(-1), true)}.`;
     mostrarRosto();

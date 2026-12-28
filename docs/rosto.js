@@ -72,8 +72,59 @@
     return lista;
   }
 
+  /* O olho inteiro: tudo que foge da cor da pele e está ligado à mancha dele. A sobrancelha e a franja ficam de fora, porque há
+   * pele no meio. Onde essa pele está na sombra, só um limite mais exigente as separa. centro e raio em pontos da fonte.
+   * null: ele se liga a outra coisa, e não dá para saber onde acaba. */
+  function contorno(recorte, pele, centro, raio) {
+    for (const limite of [90, 130, 170, 210, 260, 320]) {
+      const c = ligados(recorte, pele, centro, raio, limite);
+      if (c) return c;
+    }
+    return null;
+  }
+  function ligados(recorte, pele, centro, raio, limite, visto = new Set()) {
+    const d = recorte.img.data, cx = Math.round(centro.x), cy = Math.round(centro.y), pilha = [], antes = visto.size;
+    const c = { x0: P, x1: 0, y0: P, y1: 0 };
+    let saiu = false;
+    const por = (x, y) => {
+      if (x < 0 || y < 0 || x >= P || y >= P || visto.has(y * P + x)) return;
+      const p = (y * P + x) * 4;
+      if (!recorte.dentro[y * P + x] || Math.abs(d[p] - pele[0]) + Math.abs(d[p + 1] - pele[1]) + Math.abs(d[p + 2] - pele[2]) < limite) return;
+      if (Math.abs(x - cx) > raio || Math.abs(y - cy) > raio) { saiu = true; return; }
+      visto.add(y * P + x);
+      pilha.push([x, y]);
+    };
+    for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) por(cx + x, cy + y);
+    while (pilha.length) {
+      const [x, y] = pilha.pop();
+      c.x0 = Math.min(c.x0, x); c.x1 = Math.max(c.x1, x + 1); c.y0 = Math.min(c.y0, y); c.y1 = Math.max(c.y1, y + 1);
+      por(x - 1, y); por(x + 1, y); por(x, y - 1); por(x, y + 1);
+    }
+    return saiu || visto.size - antes < 20 ? null : { x: (c.x0 + c.x1) / 2, y: (c.y0 + c.y1) / 2, l: c.x1 - c.x0, a: c.y1 - c.y0 };
+  }
+
+  /* A boca fechada: o traço mais largo, ou os dois cantos na mesma linha, entre os olhos e o queixo. O nariz é mais estreito, e
+   * o contorno do rosto se liga ao que está fora dele. */
+  function tracoDaBoca(recorte, pele, r) {
+    const mx = (r.e.x + r.d.x) / 2, my = (r.e.y + r.d.y) / 2, visto = new Set(), partes = [];
+    for (let y = Math.max(Math.round(my + r.vao * 0.25), Math.round(my + r.olhoAlto * 0.6)); y < my + r.vao * 1.05; y += 2) {
+      for (let x = Math.round(mx - r.vao * 0.4); x <= mx + r.vao * 0.4; x += 2) {
+        const antes = visto.size, c = ligados(recorte, pele, { x, y }, r.vao * 0.5, 110, visto);
+        if (visto.size > antes && c && Math.abs(c.x - mx) < r.vao * 0.42) partes.push(c);
+      }
+    }
+    let melhor = null;
+    for (const a of partes) {
+      const linha = partes.filter(b => Math.abs(b.y - a.y) < Math.max(3, r.vao * 0.07));
+      const x0 = Math.min(...linha.map(b => b.x - b.l / 2)), x1 = Math.max(...linha.map(b => b.x + b.l / 2));
+      const nota = (x1 - x0) * (1 - Math.min(1, Math.abs((x0 + x1) / 2 - mx) / (r.vao * 0.3)));
+      if (x1 - x0 < r.vao && (!melhor || nota > melhor.nota)) melhor = { nota, x: (x0 + x1) / 2, y: linha.reduce((v, b) => v + b.y * b.l, 0) / linha.reduce((v, b) => v + b.l, 0) };
+    }
+    return melhor && melhor.nota > 4 ? { x: melhor.x, y: melhor.y } : null;
+  }
+
   /* Dois olhos são duas manchas parecidas, na mesma altura, dos dois lados do meio, na parte de cima. */
-  function achar(recorte, caixa) {
+  function acharEm(recorte, caixa) {
     const g = brilho(recorte), cx = (caixa.x0 + caixa.x1) / 4, topo = caixa.y0 / 2, l = (caixa.x1 - caixa.x0) / 2, a = (caixa.y1 - caixa.y0) / 2;
     const s = destaque(g, Math.round(l / 7));
     let melhor = null;
@@ -110,7 +161,7 @@
       if (!boca || nota > boca.nota) boca = { nota, x: m.x, y: m.y, l: m.l };
     }
     boca = boca || { x: mx, y: my + olhos.vao * 0.55, l: olhos.vao * 0.4 };
-        return {
+    return {
       certo, temOlhos: true, temBoca: true, vao: Math.hypot(olhos.d.x - olhos.e.x, olhos.d.y - olhos.e.y) * 2,
       e: { x: olhos.e.x * 2 + 1, y: olhos.e.y * 2 + 1 }, d: { x: olhos.d.x * 2 + 1, y: olhos.d.y * 2 + 1 },
       boca: { x: boca.x * 2 + 1, y: boca.y * 2 + 1 },
@@ -171,7 +222,8 @@
 
   const janelas = r => ({
     olhos: [r.e, r.d].map(o => ({ x0: inteiro(o.x - r.olho * 0.62), x1: inteiro(o.x + r.olho * 0.62), y0: inteiro(o.y - r.olhoAlto * 0.6), y1: inteiro(o.y + r.olhoAlto * 0.62) })),
-    boca: [{ x0: inteiro(r.boca.x - r.vao * 0.42), x1: inteiro(r.boca.x + r.vao * 0.42), y0: inteiro(r.boca.y - r.vao * 0.2), y1: inteiro(r.boca.y + r.vao * 0.36) }],
+    boca: [{ x0: inteiro(r.boca.x - r.vao * 0.42), x1: inteiro(r.boca.x + r.vao * 0.42),
+      y0: inteiro(Math.max(r.boca.y - r.vao * 0.36, Math.min(r.boca.y - r.vao * 0.15, (r.e.y + r.d.y) / 2 + r.olhoAlto * 0.65))), y1: inteiro(r.boca.y + r.vao * 0.2) }],
   });
 
   /* Compara um pedaço do rosto num quadro com o mesmo pedaço no neutro: quanto ficou mais ou menos parecido com a pele, e
@@ -195,6 +247,24 @@
     return { antes: antes / n, agora: agora / n, mudou: mudou / n, borda: borda / Math.max(1, mudou), vermelho: vermelho / n };
   }
 
+  /* O rosto foi seguido como um todo, com cabelo e tudo, e pode ter ficado a alguns pontos do lugar. O acerto fino é pelo nariz
+   * e pela boca: o encaixe em que menos coisa muda ali. Volta o lugar novo. */
+  function encaixar(neutro, rec, onde, j) {
+    const a = neutro.img.data, b = rec.img.data, pontos = [];
+    for (let y = Math.max(0, j.y0); y < Math.min(P, j.y1); y += 2) for (let x = Math.max(0, j.x0); x < Math.min(P, j.x1); x += 2) pontos.push([x, y, (y * P + x) * 4]);
+    let melhor = { s: Infinity };
+    for (let ey = -4; ey <= 4; ey++) for (let ex = -4; ex <= 4; ex++) {
+      let s = (Math.abs(ex) + Math.abs(ey)) * 40;
+      for (const [x, y, p] of pontos) {
+        const u = x + onde.dx + ex, v = y + onde.dy + ey, q = (v * P + u) * 4;
+        s += u < 0 || v < 0 || u >= P || v >= P ? 180 : Math.min(180, Math.abs(a[p] - b[q]) + Math.abs(a[p + 1] - b[q + 1]) + Math.abs(a[p + 2] - b[q + 2]));
+        if (s > melhor.s) break;
+      }
+      if (s < melhor.s) melhor = { s, dx: onde.dx + ex, dy: onde.dy + ey };
+    }
+    return { ...onde, dx: melhor.dx, dy: melhor.dy };
+  }
+
   /* A cor mais comum entre os olhos e a boca. */
   function corDaPele(neutro, r) {
     const d = neutro.img.data, conta = new Map(), mx = (r.e.x + r.d.x) / 2, my = (r.e.y + r.d.y) / 2;
@@ -214,11 +284,11 @@
     for (const [clipe, f] of Object.entries(fontes)) {
       trilhas[clipe] = seguir(neutro, rosto, f.quadros);
       f.quadros.forEach((rec, quadro) => {
-        const onde = trilhas[clipe][quadro];
-        if (onde.erro > 13) return;
+        if (trilhas[clipe][quadro].erro > 13) return;
+        const onde = encaixar(neutro, rec, trilhas[clipe][quadro], j.boca[0]);
         const [e, d] = j.olhos.map(o => comparar(neutro, rec, onde, o, pele)), b = comparar(neutro, rec, onde, j.boca[0], pele);
         if (e && d && e.agora < e.antes * 0.62 && d.agora < d.antes * 0.62) fechados.push({ clipe, quadro, onde, nota: (e.agora + d.agora) / (e.antes + d.antes) + onde.torto * 0.02 });
-        if (b && b.mudou > 0.035 && b.borda < 0.08 && b.agora > b.antes + 0.02) abertas.push({ clipe, quadro, onde, area: b.agora - b.antes, nota: b.agora - b.antes - onde.torto * 0.012 });
+        if (b && b.mudou > 0.04 && b.mudou * b.borda < 0.02 && b.agora > b.antes + 0.02) abertas.push({ clipe, quadro, onde, area: b.agora - b.antes, nota: b.agora - b.antes - onde.torto * 0.012 });
       });
     }
     /* Da boca mais aberta à meio aberta, que cobre perto da metade dela. */
@@ -228,7 +298,7 @@
       const meias = abertas.filter(a => a.area < maior.area * 0.75);
       bocas = meias.length ? [meias.reduce((a, b) => falta(b) < falta(a) ? b : a), maior] : [maior];
     }
-    /* O meio da boca é onde ela se mexe. */
+    /* Onde ela se mexe, para quando o traço da boca fechada não se deixa achar. */
     let meio = null;
     if (bocas) {
       const a = bocas.at(-1), n = neutro.img.data, d = fontes[a.clipe].quadros[a.quadro].img.data, w = j.boca[0];
@@ -267,5 +337,43 @@
     return { recorte: { img: novo, dentro: neutro.dentro, escuro: neutro.escuro }, onde };
   }
 
-  Object.assign(Muse, { achar, procurar, transplantar });
+  /* ---- o rosto do personagem ---- */
+
+  const mediana = v => [...v].sort((a, b) => a - b)[v.length >> 1];
+
+  /* Vários quadros votam, cada um descontado do quanto o rosto andou nele: uma mecha ou uma piscada engana um ou outro, e não
+   * a maioria. Os olhos são então medidos pelo contorno no próprio neutro. */
+  function achar(neutro, caixa, quadros = []) {
+    let r = acharEm(neutro, caixa);
+    const passo = Math.max(1, quadros.length / 12), amostra = quadros.filter((_, i) => i % passo < 1);
+    if (amostra.length > 4) {
+      const votos = amostra.map(q => acharEm(q, caixa));
+      for (let vez = 0; vez < 2; vez++) {
+        const trilha = seguir(neutro, r, amostra), bons = votos.map((v, i) => ({ v, onde: trilha[i] })).filter(({ v, onde }) => v.certo && onde.erro < TETO);
+        if (bons.length < 4) break;
+        const ponto = qual => ({ x: mediana(bons.map(({ v, onde }) => v[qual].x - onde.dx)), y: mediana(bons.map(({ v, onde }) => v[qual].y - onde.dy)) });
+        r = { ...r, certo: true, e: ponto('e'), d: ponto('d'), boca: ponto('boca') };
+        for (const k of ['vao', 'olho', 'olhoAlto', 'bocaLarga']) r[k] = mediana(bons.map(({ v }) => v[k]));
+      }
+    }
+    if (r.certo) medir(neutro, r);
+    return r;
+  }
+
+  /* O centro e o tamanho dos olhos pelo contorno, e o da boca pelo traço. Se só um deles se deixa medir, o tamanho dele vale para os dois. */
+  function medir(neutro, r) {
+    const pele = corDaPele(neutro, r), perto = r.vao * 0.4, c = { e: contorno(neutro, pele, r.e, perto), d: contorno(neutro, pele, r.d, perto) };
+    const bons = ['e', 'd'].filter(q => c[q] && c[q].l > r.vao * 0.12 && c[q].a > r.vao * 0.1);
+    if (bons.length) {
+      for (const q of bons) r[q] = { x: c[q].x, y: c[q].y };
+      r.olho = Math.max(...bons.map(q => c[q].l)) + 4;
+      r.olhoAlto = Math.max(...bons.map(q => c[q].a)) + 4;
+      r.vao = Math.hypot(r.d.x - r.e.x, r.d.y - r.e.y);
+    }
+    const traco = tracoDaBoca(neutro, pele, r);
+    r.traco = Boolean(traco);
+    if (traco) r.boca = traco;
+  }
+
+  Object.assign(Muse, { achar, medir, procurar, transplantar });
 })(window.Muse);
