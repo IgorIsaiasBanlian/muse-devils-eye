@@ -1,4 +1,4 @@
-# Compila o Muse para o Devil's Eye, assina com a sua chave e publica em Releases, de onde a placa se atualiza.
+# Compila o Muse para o Devil's Eye e para as placas ESP32-C3, assina com a sua chave e publica em Releases, de onde a placa se atualiza.
 name: Compilar e publicar
 
 on:
@@ -27,7 +27,7 @@ jobs:
   compilar:
     name: Compilar
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     outputs:
       versao: ${{ steps.versao.outputs.versao }}
     steps:
@@ -107,6 +107,12 @@ jobs:
             echo
             echo "**Placa já com atualização pela internet:** ela encontra esta versão sozinha em até um dia."
             echo
-            echo "**Primeira gravação, pelo cabo:** baixe \`MuseDevilsEye.zip\`, extraia e abra na IDE do Arduino."
+            echo "**Primeira gravação, pelo cabo:** baixe o sketch da sua placa, extraia e abra na IDE do Arduino."
+            echo
+            echo "| Placa | Sketch |"
+            echo "| --- | --- |"
+            echo "| LILYGO T8-C3 | \`MuseT8C3.zip\` |"
+            echo "| ESP32-C3 Super Mini | \`MuseSuperMini.zip\` |"
+            echo "| Devil's Eye (LL-CARDIS-M) | \`MuseDevilsEye.zip\` |"
           } > notas.md
           gh release create "v$VERSAO" --target "$GITHUB_SHA" --title "Muse $VERSAO" --notes-file notas.md --latest saida/release/*
