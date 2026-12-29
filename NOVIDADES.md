@@ -1,3 +1,12 @@
+- **A placa não reinicia mais sozinha de hora em hora.** Isso acontecia nas ESP32-C3 com um texto no display 2: ao renovar a credencial com o Muse, a memória acabava por um instante, bem na hora de desenhar.
+- **A renovação ocupa menos memória.** A sessão antiga é encerrada antes de a nova conexão abrir, e o display 2 mostra "Conectando" por uns segundos, como antes.
+- **O desenho tem memória própria.** Mesmo que o resto da placa fique sem nenhuma, os textos, o anel e o menu continuam. As telas são as mesmas, sem nenhuma mudança visual.
+- **O registro de saúde explica melhor uma queda:** `cause` diz de onde ela veio, `heap_min_at` diz a hora em que a memória ficou mais baixa, e `drawing_reserve` diz se o desenho precisou da memória própria.
+- **A contagem de reinícios continua de onde estava.** Instalar esta versão não zera nada.
+- Avatar, expressões, fonte, brilho, pareamento, Wi-Fi e relógio continuam. Não precisa enviar o avatar de novo nem mudar o sketch.
+
+Da 1.8.1, se você ainda não a instalou:
+
 - **Fale com o Muse pelo botão, nas placas ESP32-C3.** Com um microfone INMP441 soldado, segure o botão, fale e solte: a nota vai para o Muse e a resposta aparece em texto no display 2, com o avatar no display 1. O README da sua placa tem a lista de compra, a ligação e o roteiro de teste.
 - **"Ouvindo" com segundos e nível do som.** Uma barra mostra se o microfone está captando, e os últimos 5 segundos dos 15 são contados na tela.
 - **O motivo na tela, em português,** quando a nota não sai: sem Wi-Fi, rede que caiu no meio, pouca memória, microfone solto ou resposta grande demais.

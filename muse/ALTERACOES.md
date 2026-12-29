@@ -4,6 +4,16 @@
 novos, das placas. O que toca em código compartilhado está abaixo, sempre atrás
 de uma opção de configuração. Nas outras placas do SDK essas opções ficam desligadas.
 
+## Desde a 1.8.1, para a queda de hora em hora
+
+| Arquivo | Mudança | Opção |
+| --- | --- | --- |
+| `main/app.c` | antes de buscar uma credencial nova ou de acordar o Muse, a sessão recusada termina e a memória dela volta. Se a busca falhar, a sessão antiga volta a tentar, como nas outras placas | `MUSE_SESSION_YIELDS` |
+| `components/muse/muse_lv_mem.c`, `.h` | o LVGL ganha 6 KB só dele, usados quando o resto da memória acaba. Se nem isso bastar, ele espera até 10 segundos antes de desistir | `MUSE_LV_RESERVE_BYTES` |
+| `components/muse/Kconfig` | as duas opções | ligadas só nas placas ESP32-C3 daqui; nas outras o código é o de antes |
+| `main/cardis_health.c` | `device.health` ganha `cause`, `heap_min_at` e `drawing_reserve`. O registro gravado não mudou de formato, e a contagem continua | `MUSE_CARDIS` |
+| `tests/test_lv_mem_reserve.py` | novo: a memória própria do desenho | |
+
 ## Desde a 1.8.0, para falar com o Muse sem PSRAM
 
 | Arquivo | Mudança | Opção |

@@ -616,7 +616,7 @@ index ceedfc77..27c80a88 100644
          list(APPEND srcs "boards/board_fnk0104b.c")
      elseif(CONFIG_MUSE_BOARD_GUITION_JC3248W535)
 diff --git a/esp32/components/muse/Kconfig b/esp32/components/muse/Kconfig
-index 9679161b..783e78ca 100644
+index 9679161b..26cc31fb 100644
 --- a/esp32/components/muse/Kconfig
 +++ b/esp32/components/muse/Kconfig
 @@ -44,6 +44,21 @@ menu "Muse"
@@ -665,7 +665,7 @@ index 9679161b..783e78ca 100644
          default "fnk0104b" if MUSE_BOARD_FNK0104B
          default "guition_jc3248w535" if MUSE_BOARD_GUITION_JC3248W535
          default "waveshare_s3_lcd7" if MUSE_BOARD_WAVESHARE_S3_LCD7
-@@ -573,6 +598,273 @@ menu "Muse"
+@@ -573,6 +598,287 @@ menu "Muse"
              the photo isn't kept once it has gone up. Another camera board
              adds its capture to muse_photo_note.c and to this dependency.
  
@@ -818,6 +818,20 @@ index 9679161b..783e78ca 100644
 +        bool
 +        default y if MUSE_BOARD_LILYGO_T8_C3
 +
++    # Without PSRAM the session's task and a second TLS connection don't fit side by side, and Muse opens one whenever
++    # the session is refused (fresh VM credentials) or its VM sleeps (a wake): the refused session's task ends first
++    # and starts again after (app.c).
++    config MUSE_SESSION_YIELDS
++        bool
++        default y if MUSE_BOARD_LILYGO_T8_C3
++
++    # What LVGL draws with once the heap has nothing left for it (muse_lv_mem.c). It aborts on a refused block, and
++    # each line of text takes one: without this, a TLS handshake that empties the heap restarts the board.
++    config MUSE_LV_RESERVE_BYTES
++        int
++        default 6144 if MUSE_BOARD_LILYGO_T8_C3
++        default 0
++
 +    # What a press takes to start: with less free, Link would hold the audio back halfway through the note to keep its
 +    # own 16 KB (noise_tunnel.cpp), after the person has spoken.
 +    config MUSE_VOICE_LEAN_FREE_MIN
@@ -939,7 +953,7 @@ index 9679161b..783e78ca 100644
      config MUSE_STACKCHAN_COMMANDS
          bool "Muse moves Stack-Chan's head and lights its LEDs"
          depends on MUSE_BOARD_M5STACK_STACKCHAN && !MUSE_WASM_APPS
-@@ -736,6 +1028,18 @@ menu "Muse"
+@@ -736,6 +1042,18 @@ menu "Muse"
                  latest-reply page.
      endchoice
  
@@ -20918,6 +20932,153 @@ index 9eb67456..f49e26c2 100644
  #else
  #define LANG_FONT(px) muse_font_pt_##px
  #define LANG_FONT_16 1
+diff --git a/esp32/components/muse/muse_lv_mem.c b/esp32/components/muse/muse_lv_mem.c
+index 9cfd4401..5eeeecf5 100644
+--- a/esp32/components/muse/muse_lv_mem.c
++++ b/esp32/components/muse/muse_lv_mem.c
+@@ -29,11 +29,35 @@
+ #if CONFIG_SPIRAM
+ #include "esp_psram.h"
+ #endif
++#if CONFIG_MUSE_LV_RESERVE_BYTES
++#include <string.h>
++
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
++#include "multi_heap.h"
++#include "muse_lv_mem.h"
++
++/* On a board without PSRAM the heap is everyone's, and a TLS handshake can take the last of it for a moment. LVGL
++ * aborts on a block it's refused (LV_ASSERT_HANDLER, CMakeLists.txt), and each line of text takes one. So: the heap
++ * first, as ever; what it refuses comes from this reserve; and with that used up too the caller waits, since what holds
++ * the heap runs on other tasks and gives it back. A picture a moment late in place of a restart. */
++#define RESERVE_WAIT_MS 20
++#define RESERVE_WAITS (10000 / RESERVE_WAIT_MS)   /* after ten seconds it isn't coming back: LVGL's assert */
++
++static uint8_t s_reserve[CONFIG_MUSE_LV_RESERVE_BYTES] __attribute__((aligned(8)));
++static multi_heap_handle_t s_reserve_heap;
++static portMUX_TYPE s_reserve_lock = portMUX_INITIALIZER_UNLOCKED;
++static uint32_t s_reserve_blocks, s_reserve_waits;   /* for device.health: a count lost to a race is no matter */
++#endif
+ 
+ #define LV_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+ 
+ void lv_mem_init(void)
+ {
++#if CONFIG_MUSE_LV_RESERVE_BYTES
++    s_reserve_heap = multi_heap_register(s_reserve, sizeof(s_reserve));
++    multi_heap_set_lock(s_reserve_heap, &s_reserve_lock);
++#endif
+ }
+ 
+ void lv_mem_deinit(void)
+@@ -77,6 +101,63 @@ static bool lv_internal_has_room(size_t grow)
+ }
+ #endif
+ 
++#if CONFIG_MUSE_LV_RESERVE_BYTES
++
++static bool in_reserve(const void *p)
++{
++    return (const uint8_t *)p >= s_reserve && (const uint8_t *)p < s_reserve + sizeof(s_reserve);
++}
++
++void *lv_malloc_core(size_t size)
++{
++    void *p = malloc(size);
++    for (int i = 0; !p && i < RESERVE_WAITS; i++) {
++        p = multi_heap_malloc(s_reserve_heap, size);
++        if (p) {
++            s_reserve_blocks++;
++        } else {
++            s_reserve_waits++;
++            vTaskDelay(pdMS_TO_TICKS(RESERVE_WAIT_MS));
++            p = malloc(size);
++        }
++    }
++    return p;
++}
++
++void lv_free_core(void *p)
++{
++    if (in_reserve(p)) {
++        multi_heap_free(s_reserve_heap, p);
++    } else {
++        heap_caps_free(p);
++    }
++}
++
++void *lv_realloc_core(void *p, size_t new_size)
++{
++    bool ours = in_reserve(p);
++    void *q = ours ? NULL : realloc(p, new_size);
++    if (q || !new_size) {
++        return q;
++    }
++    size_t had = !p ? 0 : ours ? multi_heap_get_allocated_size(s_reserve_heap, p) : heap_caps_get_allocated_size(p);
++    q = lv_malloc_core(new_size);
++    if (q && p) {
++        memcpy(q, p, had < new_size ? had : new_size);
++        lv_free_core(p);
++    }
++    return q;
++}
++
++void muse_lv_reserve_stats(muse_lv_reserve_t *out)
++{
++    multi_heap_info_t info;
++    multi_heap_get_info(s_reserve_heap, &info);
++    *out = (muse_lv_reserve_t){ .blocks = s_reserve_blocks, .waits = s_reserve_waits, .min_free = info.minimum_free_bytes };
++}
++
++#else
++
+ void *lv_malloc_core(size_t size)
+ {
+     void *p = heap_caps_malloc(size, LV_CAPS);
+@@ -113,6 +194,8 @@ void lv_free_core(void *p)
+     heap_caps_free(p);
+ }
+ 
++#endif
++
+ void lv_mem_monitor_core(lv_mem_monitor_t *mon_p)
+ {
+     LV_UNUSED(mon_p);
+diff --git a/esp32/components/muse/muse_lv_mem.h b/esp32/components/muse/muse_lv_mem.h
+new file mode 100644
+index 00000000..601f7114
+--- /dev/null
++++ b/esp32/components/muse/muse_lv_mem.h
+@@ -0,0 +1,28 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <stdint.h>
++
++/* What LVGL drew with once the heap refused it a block (CONFIG_MUSE_LV_RESERVE_BYTES, muse_lv_mem.c), since the start. */
++typedef struct {
++    uint32_t blocks;     /* taken from the reserve */
++    uint32_t waits;      /* times 20 ms: the reserve was used up too */
++    uint32_t min_free;   /* the least left in it, in bytes */
++} muse_lv_reserve_t;
++
++void muse_lv_reserve_stats(muse_lv_reserve_t *out);
 diff --git a/esp32/components/muse/muse_menu.c b/esp32/components/muse/muse_menu.c
 index 61b2b656..35bc48bd 100644
 --- a/esp32/components/muse/muse_menu.c
@@ -22019,10 +22180,10 @@ index 00000000..471b8ba0
 +- Commands work only while it's connected.
 diff --git a/esp32/devices/lilygo-t8-c3.md b/esp32/devices/lilygo-t8-c3.md
 new file mode 100644
-index 00000000..b4276538
+index 00000000..fb185644
 --- /dev/null
 +++ b/esp32/devices/lilygo-t8-c3.md
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,329 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -22193,6 +22354,25 @@ index 00000000..b4276538
 +- Quando a conversa aperta a memória (menos de 20 KB livres), o avatar espera
 +  parado e volta sozinho.
 +- O driver da flash é o da ROM do chip (`SPI_FLASH_ROM_IMPL`), o que devolve 9 KB.
++- Uma sessão recusada termina antes de a placa abrir outra conexão TLS, para uma credencial
++  nova ou para acordar o Muse (`MUSE_SESSION_YIELDS`). A pilha da sessão tem 12 KB, a de quem
++  busca tem 8, e a conferência do certificado pede uns 25.
++- O LVGL aborta quando um pedido de memória é recusado, e cada linha de texto faz um. Aqui ele
++  tem 6 KB próprios para quando o resto acaba (`MUSE_LV_RESERVE_BYTES`,
++  `components/muse/muse_lv_mem.c`). A tela que mais pede usa perto de 4.
++
++Até a 1.8.0, a renovação da credencial com um texto no painel derrubava a placa: o arco de
++"Conectando", que gira durante a renovação, pede 1824 bytes por volta, e sobravam 1300. No emulador, com o clima longo rolando, um servidor
++a 150 ms de distância e a memória livre em repouso perto da de uma Super Mini real, em bytes:
++
++| Sem microfone | 1.8.0 | 1.8.1 | 1.8.2 |
++| --- | --- | --- | --- |
++| Livre em repouso | 37848 | 51412 | 45028 |
++| Menor livre durante a renovação | 632 | 15680 | 21900 quase sempre, 13868 no pior caso |
++| Renovações seguidas no ensaio | 4 | 4 | 32 |
++
++Com mais 14 KB ocupados, a 1.8.1 não consegue mais renovar, e a 1.8.2 consegue, com 8556
++livres. Depois das 32 renovações a memória em repouso era a do começo: 45032 e 45056.
 +
 +**Flash.** Os 4 MB guardam um programa só:
 +
@@ -22325,8 +22505,9 @@ index 00000000..b4276538
 +## Riscos conhecidos
 +
 +- **Memória apertada.** Sobra pouco com Wi-Fi, Bluetooth e a conversa abertos ao
-+  mesmo tempo. Se faltar, o avatar para, uma resposta pode demorar, e no pior caso a
-+  placa reinicia.
++  mesmo tempo. Se faltar, o avatar para e uma resposta pode demorar. O desenho tem memória
++  própria, mas o resto do programa não: `heap_min_free_internal` abaixo de 8000 em
++  `device.health` merece uma investigação.
 +- **Versão com defeito não volta sozinha.** Tenha o sketch da versão anterior.
 +- **Pouca folga na flash.** Restam cerca de 40 KB na área de espera. Uma versão futura
 +  do SDK muito maior não vai caber, e a compilação avisa.
@@ -23232,7 +23413,7 @@ index 5792d069..b53f2e06 100644
          bool "Enable private support bug reporting"
          default n
 diff --git a/esp32/main/app.c b/esp32/main/app.c
-index 5afe283f..a2c2bf98 100644
+index 5afe283f..e9821156 100644
 --- a/esp32/main/app.c
 +++ b/esp32/main/app.c
 @@ -142,6 +142,14 @@
@@ -23250,7 +23431,64 @@ index 5afe283f..a2c2bf98 100644
  #include "setup_boot.h"
  #if CONFIG_MUSE_ENABLED
  #include "muse_glue.h"
-@@ -5372,6 +5380,12 @@ static cJSON *on_ws_command(
+@@ -2742,6 +2750,20 @@ static void finish_vm_auth_refresh_task(void) {
+ #endif
+ }
+ 
++#if CONFIG_MUSE_SESSION_YIELDS
++#define SESSION_STACK_FREED (8 * 1024)   // most of the session task's 12 KB, whatever else comes and goes
++// Ends a session that was refused or can't reach its VM, before a worker opens a TLS connection of its own: the heap
++// has no room for both. The idle task frees the stack, and with the face and the panel drawing it can be a while
++// before it runs: a second at most.
++static void session_makes_room(void) {
++    size_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
++    noise_ctrl_disconnect();
++    for (int i = 0; i < 50 && heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < before + SESSION_STACK_FREED; i++) {
++        vTaskDelay(pdMS_TO_TICKS(20));
++    }
++}
++#endif
++
+ static void vm_auth_refresh_task(void *arg) {
+     (void)arg;
+ 
+@@ -2759,8 +2781,15 @@ static void vm_auth_refresh_task(void *arg) {
+ 
+     ESP_LOGI(TAG, "refreshing VM credentials and reconnecting");
+     if (wifi_mgr_is_connected() && config_is_provisioned()) {
++#if CONFIG_MUSE_SESSION_YIELDS
++        session_makes_room();
++#endif
+         if (!connect_preferred_vm_with_gate_held(0)) {
+             ESP_LOGW(TAG, "VM credential refresh or reconnect failed");
++#if CONFIG_MUSE_SESSION_YIELDS
++            // The session goes on trying with what it has, as on the boards where it never stopped.
++            (void)noise_ctrl_reconnect(strcmp(s_ui_wifi, "down") == 0 ? NULL : s_ui_wifi);
++#endif
+         }
+     } else {
+         ESP_LOGW(TAG, "cannot refresh VM credentials without WiFi and pairing");
+@@ -2910,6 +2939,9 @@ static void vm_wake_task(void *arg) {
+         if (hold && esp_timer_get_time() < hold->due_us) hold = NULL;   // that VM is held off still
+         if (hold) {
+             ESP_LOGI(TAG, "VM %s unreachable; asking the API to wake it", vm_id);
++#if CONFIG_MUSE_SESSION_YIELDS
++            session_makes_room();
++#endif
+             long retry_after_s = -1;
+             int rc = vm_api_wake_vm(access, vm_id, &retry_after_s);
+             if (rc == VM_API_ERR_AUTH && have_operation_gate) {
+@@ -2937,6 +2969,9 @@ static void vm_wake_task(void *arg) {
+                              rc == VM_API_ERR_AUTH ? "refused to wake the VM" : "has no wake for the VM (HTTP 404)");
+                 }
+             }
++#if CONFIG_MUSE_SESSION_YIELDS
++            (void)noise_ctrl_reconnect(strcmp(s_ui_wifi, "down") == 0 ? NULL : s_ui_wifi);
++#endif
+         }
+         free(access);
+         if (have_operation_gate) operation_gate_give();
+@@ -5372,6 +5407,12 @@ static cJSON *on_ws_command(
          return async;
      }
  #endif
@@ -23263,7 +23501,7 @@ index 5afe283f..a2c2bf98 100644
  #if CONFIG_MUSE_STACKCHAN_COMMANDS
      if (strncmp(command, "stackchan.", 10) == 0) {
          cJSON *result = stackchan_command(command, params);
-@@ -7381,6 +7395,9 @@ void app_run(void) {
+@@ -7381,6 +7422,9 @@ void app_run(void) {
  #endif
      identity_init();
      muse_boot_mark("identity");
@@ -23273,7 +23511,7 @@ index 5afe283f..a2c2bf98 100644
      // Before any join: the trial's clock, and what counts its network's joins
      // and answers as they come (wifi_trial_tick()).
      s_trial_clock_lock = xSemaphoreCreateMutex();
-@@ -7463,6 +7480,14 @@ void app_run(void) {
+@@ -7463,6 +7507,14 @@ void app_run(void) {
      // session, BLE or the tunnel take any memory. Does not return.
      if (ota_boot_requested()) ota_boot_run(join_wifi_for_ota_boot);
  #endif
@@ -23288,7 +23526,7 @@ index 5afe283f..a2c2bf98 100644
  
      noise_ctrl_init(identity_node_id(), identity_ble_name(), on_ws_control_status);
      noise_ctrl_set_command_cb(on_ws_command);
-@@ -7911,6 +7936,9 @@ void app_run(void) {
+@@ -7911,6 +7963,9 @@ void app_run(void) {
              if (!ovr_ssid[0]) {
                  persist_connected_wifi_channel();
              }
@@ -23504,10 +23742,10 @@ index 00000000..8cdf26c9
 +}
 diff --git a/esp32/main/cardis_health.c b/esp32/main/cardis_health.c
 new file mode 100644
-index 00000000..18c0c60b
+index 00000000..c3f12434
 --- /dev/null
 +++ b/esp32/main/cardis_health.c
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,371 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -23539,10 +23777,14 @@ index 00000000..18c0c60b
 +#include "esp_attr.h"
 +#include "esp_heap_caps.h"
 +#include "esp_log.h"
++#include "esp_private/panic_internal.h"
 +#include "esp_system.h"
 +#include "esp_timer.h"
 +#include "freertos/FreeRTOS.h"
 +#include "muse_crashrec.h"
++#if CONFIG_MUSE_LV_RESERVE_BYTES
++#include "muse_lv_mem.h"
++#endif
 +#include "muse_restart.h"
 +#include "nvs.h"
 +#include "reset_reason.h"
@@ -23575,6 +23817,32 @@ index 00000000..18c0c60b
 +static uint32_t s_saved_up_s = CH_UNKNOWN;
 +static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;   /* s_live, s_cleared */
 +
++/* What an abort said as it stopped the board: where it was called from, or the assert's own words. The crash record's
++ * pc is the same for every one of them, inside panic_abort(). */
++#define ABORT_KEPT 0x41424f52
++static RTC_NOINIT_ATTR struct {
++    uint32_t kept;
++    char said[80];
++} s_abort;
++static char s_abort_said[sizeof(s_abort.said)];   /* the last run's */
++static uint32_t s_heap_low = UINT32_MAX, s_heap_low_at;
++
++/* First in the panic wrapper (muse_crashrec.h): from IRAM, the caches may be off. */
++void IRAM_ATTR muse_crashrec_board_panic(void)
++{
++    const char *said = g_panic_abort ? g_panic_abort_details : NULL;
++    if (!said) {
++        return;
++    }
++    size_t n = 0;
++    while (n < sizeof(s_abort.said) - 1 && said[n]) {
++        s_abort.said[n] = said[n];
++        n++;
++    }
++    s_abort.said[n] = '\0';
++    s_abort.kept = ABORT_KEPT;
++}
++
 +static uint32_t up_s(void)
 +{
 +    return (uint32_t)(esp_timer_get_time() / 1000000);
@@ -23592,6 +23860,10 @@ index 00000000..18c0c60b
 +    (void)arg;
 +    uint32_t up = up_s(), heap = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), now = unix_now();
 +    portENTER_CRITICAL(&s_lock);
++    if (heap < s_heap_low) {
++        s_heap_low = heap;
++        s_heap_low_at = now;
++    }
 +    ch_pulse(&s_live, &s_start, up, heap, now);
 +    portEXIT_CRITICAL(&s_lock);
 +}
@@ -23667,6 +23939,11 @@ index 00000000..18c0c60b
 +
 +void cardis_health_start(void)
 +{
++    if (s_abort.kept == ABORT_KEPT) {
++        s_abort.said[sizeof(s_abort.said) - 1] = '\0';
++        strcpy(s_abort_said, s_abort.said);
++    }
++    s_abort.kept = 0;
 +    ch_saved_t kept;
 +    size_t n = sizeof(kept);
 +    nvs_handle_t h;
@@ -23756,6 +24033,15 @@ index 00000000..18c0c60b
 +{
 +    cJSON_AddNumberToObject(metrics, "heap_min_free_internal", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
 +    cJSON_AddNumberToObject(metrics, "heap_largest_internal", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
++    when(metrics, "heap_min_at", s_heap_low_at);
++#if CONFIG_MUSE_LV_RESERVE_BYTES
++    muse_lv_reserve_t reserve;
++    muse_lv_reserve_stats(&reserve);
++    cJSON *drawing = cJSON_AddObjectToObject(metrics, "drawing_reserve");
++    cJSON_AddNumberToObject(drawing, "used", reserve.blocks);
++    cJSON_AddNumberToObject(drawing, "waits", reserve.waits);
++    cJSON_AddNumberToObject(drawing, "min_free", reserve.min_free);
++#endif
 +    cJSON *supply = cJSON_AddObjectToObject(health, "supply");
 +    cJSON_AddBoolToObject(supply, "voltage_measured", MEASURES);
 +#if CONFIG_IDF_TARGET_ESP32C3 && CONFIG_ESP_BROWNOUT_DET_LVL == 7
@@ -23783,6 +24069,9 @@ index 00000000..18c0c60b
 +    char crash[200];
 +    if (s_start.abnormal && muse_crashrec_this_boot(crash, sizeof(crash))) {
 +        cJSON_AddStringToObject(last, "detail", crash);
++        if (s_abort_said[0]) {
++            cJSON_AddStringToObject(last, "cause", s_abort_said);
++        }
 +    }
 +    cJSON *before = cJSON_AddObjectToObject(resets, "previous_run");
 +    number(before, "uptime_seconds", s_start.prev_up_s);
@@ -27234,6 +27523,223 @@ index 00000000..5466093e
 +
 +if __name__ == "__main__":
 +    unittest.main()
+diff --git a/esp32/tests/test_lv_mem_reserve.py b/esp32/tests/test_lv_mem_reserve.py
+new file mode 100644
+index 00000000..226ca3d6
+--- /dev/null
++++ b/esp32/tests/test_lv_mem_reserve.py
+@@ -0,0 +1,211 @@
++#!/usr/bin/env python3
++# Copyright (c) Meta Platforms, Inc. and affiliates.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++"""LVGL's allocator (muse_lv_mem.c) on a board without PSRAM whose heap runs
++out for a moment, with a reserve of LVGL's own: the heap serves while it can, a
++block it refuses comes from the reserve and goes back there, one that has to
++grow keeps its bytes wherever it lands, and with the reserve used up too the
++caller waits for the heap, for ten seconds at most."""
++import os
++import shutil
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++sys.path.insert(0, str(Path(__file__).resolve().parent))   # its helpers, also when run from esp32/ as tests.<module>
++from host_sanitizers import sanitizer_flags  # noqa: E402
++from test_lv_mem_floor import FAKES as FLOOR_FAKES, MUSE  # noqa: E402
++
++RESERVE = 2048
++
++# ESP-IDF's multi_heap over a given region: first fit, a header before each block.
++MULTI_HEAP = r"""
++#pragma once
++#include <assert.h>
++#include <stddef.h>
++#include <stdint.h>
++typedef struct { uint32_t size, used; } mh_blk_t;
++typedef struct { uint8_t *at; size_t len, least; int locks; } mh_t;
++typedef mh_t *multi_heap_handle_t;
++typedef struct { size_t total_free_bytes, minimum_free_bytes; } multi_heap_info_t;
++static mh_t mh;
++static inline multi_heap_handle_t multi_heap_register(void *p, size_t n)
++{
++    mh = (mh_t){ p, n, n - sizeof(mh_blk_t), 0 };
++    *(mh_blk_t *)p = (mh_blk_t){ (uint32_t)(n - sizeof(mh_blk_t)), 0 };
++    return &mh;
++}
++static inline void multi_heap_set_lock(multi_heap_handle_t h, void *lock) { assert(lock); h->locks++; }
++static inline mh_blk_t *mh_next(mh_blk_t *b) { return (mh_blk_t *)((uint8_t *)(b + 1) + b->size); }
++static inline size_t mh_free(void)
++{
++    size_t n = 0;
++    for (mh_blk_t *b = (mh_blk_t *)mh.at; (uint8_t *)b < mh.at + mh.len; b = mh_next(b)) n += b->used ? 0 : b->size;
++    return n;
++}
++static inline void *multi_heap_malloc(multi_heap_handle_t h, size_t n)
++{
++    assert(h == &mh && h->locks == 1);
++    n = (n + 7) & ~(size_t)7;
++    for (mh_blk_t *b = (mh_blk_t *)mh.at; (uint8_t *)b < mh.at + mh.len; b = mh_next(b)) {
++        if (b->used || b->size < n) continue;
++        if (b->size >= n + 2 * sizeof(*b)) {
++            uint32_t rest = b->size - (uint32_t)n - sizeof(*b);
++            b->size = (uint32_t)n;
++            *mh_next(b) = (mh_blk_t){ rest, 0 };
++        }
++        b->used = 1;
++        if (mh_free() < mh.least) mh.least = mh_free();
++        return b + 1;
++    }
++    return NULL;
++}
++static inline void multi_heap_free(multi_heap_handle_t h, void *p)
++{
++    mh_blk_t *b = (mh_blk_t *)p - 1;
++    assert(h == &mh && b->used == 1);
++    b->used = 0;
++    for (b = (mh_blk_t *)mh.at; (uint8_t *)b < mh.at + mh.len;) {
++        mh_blk_t *n = mh_next(b);
++        if (!b->used && (uint8_t *)n < mh.at + mh.len && !n->used) b->size += sizeof(*n) + n->size;
++        else b = n;
++    }
++}
++static inline size_t multi_heap_get_allocated_size(multi_heap_handle_t h, void *p) { (void)h; return ((mh_blk_t *)p - 1)->size; }
++static inline void multi_heap_get_info(multi_heap_handle_t h, multi_heap_info_t *i) { (void)h; *i = (multi_heap_info_t){ mh_free(), mh.least }; }
++"""
++
++FAKES = {
++    **FLOOR_FAKES,
++    "multi_heap.h": MULTI_HEAP,
++    "freertos/FreeRTOS.h": "#pragma once\ntypedef int portMUX_TYPE;\n#define portMUX_INITIALIZER_UNLOCKED 0\n"
++                           "#define pdMS_TO_TICKS(ms) (ms)\n",
++    "freertos/task.h": "#pragma once\nvoid vTaskDelay(unsigned ticks);\n",
++}
++
++HARNESS = r"""
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "muse_lv_mem.h"
++void lv_mem_init(void);
++void *lv_malloc_core(size_t size);
++void *lv_realloc_core(void *p, size_t new_size);
++void lv_free_core(void *p);
++size_t g_free[3];
++bool g_psram;
++static unsigned slept, back_after, back_with;
++
++void vTaskDelay(unsigned ticks)
++{
++    slept += ticks;
++    if (back_after && slept >= back_after) {
++        g_free[H_MAIN] = back_with;
++        back_after = 0;
++    }
++}
++
++static muse_lv_reserve_t stats(void)
++{
++    muse_lv_reserve_t s;
++    muse_lv_reserve_stats(&s);
++    return s;
++}
++
++int main(void)
++{
++    lv_mem_init();
++    /* Room in the heap: nothing else is touched. */
++    g_free[H_MAIN] = 10000;
++    char *a = lv_malloc_core(1000);
++    memset(a, 1, 1000);
++    assert(a && g_free[H_MAIN] == 9000 && !stats().blocks && stats().min_free > RESERVE - 64);
++
++    /* A handshake takes the rest: what LVGL asks for comes from the reserve, and goes back to it. */
++    g_free[H_MAIN] = 100;
++    char *b = lv_malloc_core(800);
++    memset(b, 2, 800);
++    assert(b && g_free[H_MAIN] == 100 && stats().blocks == 1 && stats().min_free < RESERVE - 800 && !slept);
++    char *small = lv_malloc_core(60);   /* the heap still has this much */
++    assert(small && g_free[H_MAIN] == 40 && stats().blocks == 1);
++    lv_free_core(small);
++    lv_free_core(b);
++    for (int i = 0; i < 1000; i++) {   /* over and over: nothing is lost */
++        b = lv_malloc_core(1800);
++        assert(b);
++        lv_free_core(b);
++    }
++    assert(g_free[H_MAIN] == 100 && stats().blocks == 1001 && !stats().waits);
++
++    /* A heap block the heap can't grow moves to the reserve with its bytes; back in the heap once there's room. */
++    a = lv_realloc_core(a, 1500);
++    assert(a && a[0] == 1 && a[999] == 1 && g_free[H_MAIN] == 1100 && stats().blocks == 1002);
++    memset(a, 3, 1500);
++    g_free[H_MAIN] = 100;
++    a = lv_realloc_core(a, 200);       /* smaller, and still the reserve's */
++    assert(a && a[0] == 3 && a[199] == 3 && g_free[H_MAIN] == 100);
++    g_free[H_MAIN] = 9000;
++    a = lv_realloc_core(a, 3000);
++    assert(a && a[0] == 3 && a[199] == 3 && g_free[H_MAIN] == 6000);
++    lv_free_core(a);
++    assert(g_free[H_MAIN] == 9000);
++    a = lv_realloc_core(NULL, 500);
++    assert(a && g_free[H_MAIN] == 8500);
++    lv_free_core(a);
++
++    /* Both used up: it waits, and has its block once the heap is back. */
++    unsigned blocks = stats().blocks;
++    g_free[H_MAIN] = 0;
++    a = lv_malloc_core(1800);
++    back_after = 900;
++    back_with = 5000;
++    b = lv_malloc_core(1500);
++    assert(a && b && slept == 900 && stats().waits == 45 && stats().blocks == blocks + 1 && g_free[H_MAIN] == 3500);
++    lv_free_core(b);
++
++    /* It never comes back: NULL after ten seconds, LVGL's assert. */
++    g_free[H_MAIN] = 0;
++    slept = 0;
++    assert(!lv_malloc_core(1500) && slept == 10000);
++    lv_free_core(a);
++    puts("ok");
++    return 0;
++}
++"""
++
++
++class LvMemReserve(unittest.TestCase):
++    def test_reserve(self) -> None:
++        cc = shutil.which("cc") or shutil.which("clang")
++        if not cc:
++            self.skipTest("no C compiler")
++        with tempfile.TemporaryDirectory(prefix="lv_mem_reserve_") as tmp:
++            tmp = Path(tmp)
++            for name, text in FAKES.items():
++                (tmp / name).parent.mkdir(parents=True, exist_ok=True)
++                (tmp / name).write_text(text)
++            (tmp / "harness.c").write_text(HARNESS.replace("RESERVE", str(RESERVE)))
++            exe = tmp / "harness"
++            subprocess.run([cc, "-O1", "-g", "-Wall", *sanitizer_flags("-fno-sanitize-recover=all"), "-DCONFIG_SPIRAM=0",
++                            f"-DCONFIG_MUSE_LV_RESERVE_BYTES={RESERVE}", "-include", str(tmp / "esp_heap_caps.h"),
++                            "-I", str(tmp), "-I", str(MUSE), str(tmp / "harness.c"), str(MUSE / "muse_lv_mem.c"), "-o", str(exe)],
++                           check=True)
++            # The fake heap keeps its freed blocks, to catch a use of one.
++            r = subprocess.run([str(exe)], capture_output=True, text=True, env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0"})
++            self.assertEqual((r.returncode, r.stdout), (0, "ok\n"), r.stdout + r.stderr)
++
++
++if __name__ == "__main__":
++    unittest.main()
 diff --git a/esp32/tests/test_muse_chat_link_errors.py b/esp32/tests/test_muse_chat_link_errors.py
 index de3cc9e2..6a97746e 100644
 --- a/esp32/tests/test_muse_chat_link_errors.py
@@ -29230,10 +29736,10 @@ index 00000000..68c14a71
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
 new file mode 100644
-index 00000000..42bd02dc
+index 00000000..01188b73
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,447 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -29573,6 +30079,18 @@ index 00000000..42bd02dc
 +| `panic` | erro no programa | sim |
 +| `brownout` | a tensão caiu abaixo de uns 2,5 V | sim |
 +
++Depois de um `panic`, `cause` diz de onde ele veio. É a informação que mais ajuda a achar o
++defeito, e só existe até o próximo reinício: copie logo.
++
++A memória aparece em `metrics`:
++
++| Campo | O que diz | Normal |
++| --- | --- | --- |
++| `heap_free_internal` | livre agora | acima de 40000 sem microfone |
++| `heap_min_free_internal` | a menor desde que ligou | acima de 10000 |
++| `heap_min_at` | a hora em que ela foi a menor. `null` se foi antes de o relógio acertar | |
++| `drawing_reserve` | `used`: quantas vezes o desenho precisou da memória própria. `waits`: quantas vezes esperou | 0 e 0 |
++
 +**O que ela não mede.** A tensão: os pinos que a leem já estão ocupados. O chip só percebe
 +quando ela cai a ponto de reiniciá-lo, e uma queda muito rápida pode aparecer como
 +`power_on`. Um `power_on` que ninguém provocou, portanto, também é um sinal de energia
@@ -29591,6 +30109,29 @@ index 00000000..42bd02dc
 +| `>hang=int` | uns 5 segundos parada, e depois `watchdog` |
 +| `>hang=task` | perto de 1 minuto parada, e depois `watchdog` |
 +| `>health.clear` | tudo volta a zero |
++
++### Teste de estabilidade
++
++Perto de uma vez por hora a placa renova a credencial com o Muse. Era ali que ela reiniciava
++até a 1.8.0, com um texto no display 2.
++
++1. Antes de começar, copie a resposta de `>health?`, ou peça ao Muse a de `device.health`. Não
++   zere a contagem.
++2. Deixe a placa ligada, com um texto longo no painel, por pelo menos 5 horas e meia. Uma noite
++   inteira é melhor.
++3. Olhe o display 2 por volta de 1h02, 2h03 e 3h05 depois de ligar. O normal é "Conectando",
++   com um arco laranja girando, por alguns segundos, e depois "Pronto", com o texto no lugar. A
++   tela apagar, ou o aviso de defeito aparecer, não é normal.
++4. No fim, copie a resposta de novo e compare:
++
++| Campo | Deve |
++| --- | --- |
++| `uptime_seconds` | passar de 19800, que são 5 horas e meia |
++| `resets.by_kind.panic` e `resets.abnormal` | ficar iguais aos do começo |
++| `resets.boots` | ficar igual ao do começo |
++| `heap_free_internal` | voltar ao valor do começo, com até 2000 de diferença |
++| `heap_min_free_internal` | ficar acima de 10000 |
++| `drawing_reserve` | dar 0 em `used` e em `waits` |
 +
 +**Não provoque uma queda de tensão para testar o `brownout`.** Baixar ou curto-circuitar
 +os 3,3 V pode danificar a placa, os displays e a porta USB.
