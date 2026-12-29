@@ -1,3 +1,13 @@
+- **O menu ficou só com o que faz efeito na sua placa.** Saíram Volume, Alto-falante, Repouso automático, Bateria e Desligar, que não mudavam nada em uma placa sem alto-falante e ligada na tomada, e Config. pelo celular, que só serve a uma página para desenvolvedores. No T8-C3 com bateria, Repouso automático e Bateria continuam. O Ganho do mic só aparece quando o microfone é achado.
+- **Procurar atualização, no menu do botão.** Nas placas ESP32-C3, a busca pedida agora leva poucos segundos e não reinicia a placa: ela sai da conversa, pergunta ao GitHub e volta. Vale também para o pedido feito ao Muse. A versão atual aparece embaixo do nome do item, ou a nova, quando já foi achada.
+- **Testar o microfone, no menu do botão.** Depois de soldar o INMP441, a própria placa diz se está captando a sua voz, ou qual fio conferir. Não precisa mais do Monitor Serial.
+- **Saúde da placa, no menu do botão.** Há quanto tempo ela está ligada, a memória livre, quantas vezes ligou, quantas foram por defeito, e o motivo e a hora do último.
+- **Reiniciar, no menu do botão,** sem tirar da tomada.
+- **Apagar a tela agora apaga de verdade.** Com a placa na tomada, as telas acendiam de novo na mesma hora. Agora ficam apagadas até um toque, mesmo que a placa se atualize de madrugada. O Muse sabe quando elas estão apagadas.
+- O avatar, o giro das telas, o pareamento, o Wi-Fi, os ajustes e a contagem de reinícios continuam. Não precisa mudar o sketch nem enviar o avatar de novo.
+
+Da 1.8.3, se você ainda não a instalou:
+
 - **As telas giram 180 graus, juntas ou uma de cada vez.** No menu do botão há três itens novos: "Girar as duas telas", "Girar o avatar" e "Girar o painel". Toque até o item e segure.
 - **O Muse também gira.** Peça "gire as telas em 180 graus" ou "gire só o painel". O comando é `panel.set_rotation`, e a posição de cada tela aparece em `rotation`, no `panel.status`.
 - **Vale para tudo o que aparece:** avatar, textos, clima, relógio, menu, avisos, pareamento e atualização. A imagem é a mesma, só virada.

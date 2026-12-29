@@ -4,6 +4,18 @@
 novos, das placas. O que toca em código compartilhado está abaixo, sempre atrás
 de uma opção de configuração. Nas outras placas do SDK essas opções ficam desligadas.
 
+## Desde a 1.8.3, para o menu e a busca de versão
+
+| Arquivo | Mudança | Opção |
+| --- | --- | --- |
+| `components/muse/muse_menu.c`, `muse_lang.c` | só entram no menu os itens que têm efeito na placa, conforme o que está ligado nela, e os outros nem são criados. Quatro novos: Procurar atualização, Testar o microfone, Saúde da placa e Reiniciar. O Status usa o texto do `panel.status` | `MUSE_CARDIS`; nas outras placas o menu é o de antes |
+| `main/app.c`, `app.h` | `app_between_sessions()`: encerra a sessão, faz um trabalho que abre outra conexão TLS e retoma a sessão, como a renovação da credencial já faz | `MUSE_SESSION_YIELDS` |
+| `main/cardis_update.c` | nas ESP32-C3, a busca pedida passa por aí, em poucos segundos. Com menos de 40 KB livres ela reinicia para procurar, como antes. A da madrugada continua reiniciando | |
+| `components/muse/boards/ll_cardis_m/cardis_voice.c`, `cardis_ui.c` | o teste do microfone diz o resultado no painel, e a oferta de uma versão nova espera a sessão voltar | |
+| `main/cardis_health.c` | o resumo da saúde para o menu | |
+| `components/muse/muse_input.c`, `muse_input.h` | `muse_input_screen_off()`: a tela que alguém apagou pelo menu não acende sozinha por haver energia externa | `MUSE_CARDIS` |
+| `components/muse/boards/board_ll_cardis_m.c` | as telas apagadas continuam assim depois de um reinício pedido pelo próprio firmware, como o da atualização de madrugada. `panel.status` ganhou `screens_on` | |
+
 ## Desde a 1.8.2, para girar as telas
 
 | Arquivo | Mudança | Opção |

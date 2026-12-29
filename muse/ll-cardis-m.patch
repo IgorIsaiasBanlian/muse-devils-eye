@@ -974,10 +974,10 @@ index 9679161b..26cc31fb 100644
          depends on MUSE_BOARD_GUITION_JC3248W535
 diff --git a/esp32/components/muse/boards/board_ll_cardis_m.c b/esp32/components/muse/boards/board_ll_cardis_m.c
 new file mode 100644
-index 00000000..e1bac4d4
+index 00000000..138b6114
 --- /dev/null
 +++ b/esp32/components/muse/boards/board_ll_cardis_m.c
-@@ -0,0 +1,730 @@
+@@ -0,0 +1,764 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -1058,6 +1058,7 @@ index 00000000..e1bac4d4
 +#include "muse_mem.h"
 +#include "muse_state.h"
 +#include "muse_wifi.h"
++#include "nvs.h"
 +
 +static const char *TAG = "board";
 +
@@ -1191,7 +1192,39 @@ index 00000000..e1bac4d4
 +    esp_lcd_panel_invert_color(s->panel, true);
 +    esp_lcd_panel_io_tx_param(s->io, 0xB6, (uint8_t[]){ 0x00, 0x20 }, 2);
 +    turn(s, quarters_of(s));
-+    return esp_lcd_panel_disp_on_off(s->panel, true);
++    return muse_state_asleep() ? ESP_OK : esp_lcd_panel_disp_on_off(s->panel, true);   /* else panel_sleep() lights it */
++}
++
++/* Screens turned off by the menu stay off over a restart of the firmware's own, as an update's at night. Not over
++ * another: a gadget that has just got its power lights up. */
++#define KEY_DARK "dark"
++
++static void dark_over_restart(void)
++{
++    nvs_handle_t h;
++    if (muse_state_asleep() && nvs_open(CARDIS_WIRING_NS, NVS_READWRITE, &h) == ESP_OK) {
++        if (nvs_set_i32(h, KEY_DARK, 1) == ESP_OK) {
++            (void)nvs_commit(h);
++        }
++        nvs_close(h);
++    }
++}
++
++static void dark_from_restart(void)
++{
++    nvs_handle_t h;
++    if (nvs_open(CARDIS_WIRING_NS, NVS_READWRITE, &h) == ESP_OK) {
++        if (nvs_erase_key(h, KEY_DARK) == ESP_OK) {   /* it was there */
++            (void)nvs_commit(h);
++            if (esp_reset_reason() == ESP_RST_SW) {
++                muse_input_screen_off();
++            }
++        }
++        nvs_close(h);
++    }
++    if (esp_register_shutdown_handler(dark_over_restart) != ESP_OK) {
++        ESP_LOGW(TAG, "screens turned off light up again at a restart");
++    }
 +}
 +
 +/*
@@ -1319,6 +1352,7 @@ index 00000000..e1bac4d4
 +        .max_transfer_sz = LCD_RES * CARDIS_DRAW_LINES * 2,
 +    };
 +    bool two = !cardis_mirrored(), swap = two && cardis_config()->swap;
++    dark_from_restart();
 +    if (backlight_init() != ESP_OK || spi_bus_initialize(CARDIS_LCD_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK
 +        || panel_new(&s_main, swap ? CARDIS_CS2 : CARDIS_CS1, CARDIS_RST) != ESP_OK) {
 +        return NULL;
@@ -2299,10 +2333,10 @@ index 00000000..df62ca61
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c b/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c
 new file mode 100644
-index 00000000..d8deea2b
+index 00000000..4b3348da
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c
-@@ -0,0 +1,548 @@
+@@ -0,0 +1,549 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2345,6 +2379,7 @@ index 00000000..d8deea2b
 +#include "cardis_voice.h"
 +#include "muse_link.h"
 +#include "muse_settings.h"
++#include "muse_state.h"
 +#include "muse_wifi.h"
 +#if CONFIG_MUSE_AVATAR_SYNC
 +#include "muse_avatar.h"
@@ -2356,7 +2391,6 @@ index 00000000..d8deea2b
 +#define TEXT_S 20
 +#define EXPRESSION_S 20
 +#define STATUS_S 15
-+#define MIC_TEST_S 10
 +
 +static cJSON *failed(const char *code, const char *message)
 +{
@@ -2567,7 +2601,7 @@ index 00000000..d8deea2b
 +}
 +
 +/* Starts a look for a newer version, or says how the one just made went: a look takes a few seconds, and a command
-+ * has to answer at once. On a board that restarts to look, the one just made is this start's. */
++ * has to answer at once. On a board that looks at its start, that one counts too. */
 +static cJSON *update_check(const cJSON *params)
 +{
 +    static int64_t asked_at = CARDIS_UPDATE_AT_START;
@@ -2578,7 +2612,7 @@ index 00000000..d8deea2b
 +        return failed("unavailable", "this firmware was built without an update repository");
 +    }
 +    int64_t now = esp_timer_get_time();
-+    bool fresh = asked_at && now - asked_at < (CARDIS_UPDATE_AT_START ? 600 : 60) * 1000000LL &&
++    bool fresh = asked_at && now - asked_at < 60 * 1000000LL &&
 +                 (!CARDIS_UPDATE_AT_START || u.phase != CU_IDLE || u.problem);
 +    if (!fresh && u.phase != CU_CHECKING && u.phase != CU_INSTALLING) {
 +        cardis_ui_update_ask();
@@ -2588,7 +2622,7 @@ index 00000000..d8deea2b
 +        cJSON_AddStringToObject(payload, "version", u.running);
 +        cJSON_AddStringToObject(payload, "next",
 +                                CARDIS_UPDATE_AT_START
-+                                    ? "the gadget restarts to look: call again in 40 seconds for the answer"
++                                    ? "the gadget leaves for a few seconds to look: call again in 20 seconds for the answer"
 +                                    : "call again in 10 seconds for the answer");
 +        return result;
 +    }
@@ -2633,6 +2667,7 @@ index 00000000..d8deea2b
 +    cJSON_AddStringToObject(p, "version", esp_app_get_description()->version);
 +    cJSON_AddNumberToObject(p, "brightness", muse_settings_brightness());
 +    add_rotation(cJSON_AddObjectToObject(p, "rotation"));
++    cJSON_AddBoolToObject(p, "screens_on", !muse_state_asleep());
 +    cJSON_AddBoolToObject(p, "voice", cardis_voice_ready());
 +    cardis_voice_add(p);
 +    cJSON_AddBoolToObject(p, "mirrored", cardis_mirrored());
@@ -2759,13 +2794,13 @@ index 00000000..d8deea2b
 +        word = "mic";
 +        cJSON *payload;
 +        bool ready = cardis_voice_ready();
-+        if (ready && !cardis_voice_test(MIC_TEST_S)) {
++        if (ready && !cardis_voice_test(CARDIS_MIC_TEST_S)) {
 +            result = failed("busy", "a turn is on: try again after it");
 +        } else {
 +            result = done(&payload);
 +            cardis_voice_add(payload);
 +            if (ready) {
-+                cJSON_AddNumberToObject(payload, "test_seconds", MIC_TEST_S);
++                cJSON_AddNumberToObject(payload, "test_seconds", CARDIS_MIC_TEST_S);
 +            }
 +#if CONFIG_MUSE_LL_CARDIS_M_VOICE
 +            else {
@@ -3185,10 +3220,10 @@ index 00000000..078defb9
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_health.h b/esp32/components/muse/boards/ll_cardis_m/cardis_health.h
 new file mode 100644
-index 00000000..65ccf72e
+index 00000000..ca81e321
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_health.h
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,49 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -3208,6 +3243,7 @@ index 00000000..65ccf72e
 +#pragma once
 +
 +#include <stdbool.h>
++#include <stddef.h>
 +
 +#ifdef __cplusplus
 +extern "C" {
@@ -3229,6 +3265,8 @@ index 00000000..65ccf72e
 +void cardis_health_add(struct cJSON *health, struct cJSON *metrics, struct cJSON *warnings);
 +/* panel.status's. */
 +void cardis_health_brief(struct cJSON *panel);
++/* The same in a few lines, for the menu. */
++void cardis_health_text(char *out, size_t cap);
 +/* A clean count, from this run on. False: it couldn't be saved. */
 +bool cardis_health_clear(void);
 +
@@ -4086,10 +4124,10 @@ index 00000000..e4c67eb9
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
 new file mode 100644
-index 00000000..9770afa0
+index 00000000..3ead4151
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
-@@ -0,0 +1,1470 @@
+@@ -0,0 +1,1478 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -4881,7 +4919,8 @@ index 00000000..9770afa0
 +        strlcpy(s_body, u->notice, sizeof(s_body));
 +        return true;
 +    }
-+    if (u->offering) {
++    bool online = muse_link_state() == MUSE_LINK_ONLINE;   /* a press answers the offer only then (read_update) */
++    if (u->offering && online) {
 +        p->title = T("New version", "Nova versão");
 +        p->accent = COLOR_GOOD;
 +        size_t n = (size_t)snprintf(s_body, sizeof(s_body), "%s\n", u->found);
@@ -4905,7 +4944,7 @@ index 00000000..9770afa0
 +    }
 +    uint32_t asked = s_update_asked;
 +    if (asked && u->on) {
-+        if (!s_update_since && u->phase != CU_CHECKING && now - asked > 500) {
++        if (!s_update_since && u->phase != CU_CHECKING && (u->phase != CU_AVAILABLE || online) && now - asked > 500) {
 +            s_update_since = now;
 +        }
 +        if (now - asked < UPDATE_ASK_MS && (!s_update_since || now - s_update_since < UPDATE_ANSWER_MS)) {
@@ -4948,6 +4987,12 @@ index 00000000..9770afa0
 +        snprintf(s_big, sizeof(s_big), "%d s", left);
 +        p->sub = T("Speak close to it", "Fale perto dele");
 +        p->meter = true;
++        return true;
++    }
++    const char *verdict = here && muse_state_mode(NULL) == MUSE_MODE_IDLE ? cardis_voice_verdict(now) : NULL;
++    if (verdict) {
++        p->title = T("Microphone", "Microfone");
++        p->body = verdict;
 +        return true;
 +    }
 +    if (running(&s_test_span, now)) {
@@ -5518,6 +5563,7 @@ index 00000000..9770afa0
 +        cardis_update_install();
 +    } else {
 +        cardis_update_put_off();
++        s_update_asked = 0;   /* that was the answer */
 +    }
 +}
 +
@@ -6040,10 +6086,10 @@ index 00000000..ccf64ca0
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_voice.c b/esp32/components/muse/boards/ll_cardis_m/cardis_voice.c
 new file mode 100644
-index 00000000..9a893908
+index 00000000..b21c82d5
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_voice.c
-@@ -0,0 +1,328 @@
+@@ -0,0 +1,377 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -6070,6 +6116,8 @@ index 00000000..9a893908
 +#include "esp_heap_caps.h"
 +#include "esp_log.h"
 +#include "esp_timer.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
 +
 +#include "ll_cardis_m.h"
 +#include "muse_lang.h"
@@ -6278,9 +6326,27 @@ index 00000000..9a893908
 +
 +/* ---- the microphone's test ------------------------------------------------- */
 +
++#define VERDICT_MS 15000
 +static atomic_uint s_test_until;     /* in ms; 0: no test */
 +static float s_test_db = -100, s_test_low, s_test_high;
 +static uint32_t s_test_line, s_test_from;
++static char s_verdict[200];
++static atomic_uint s_verdict_until;   /* 0: none */
++
++static void verdict(const char *text)
++{
++    strlcpy(s_verdict, text, sizeof(s_verdict));
++    atomic_store(&s_verdict_until, ((uint32_t)(esp_timer_get_time() / 1000) + VERDICT_MS) | 1);
++}
++
++const char *cardis_voice_verdict(uint32_t now)
++{
++    uint32_t until = atomic_load(&s_verdict_until);
++    if (until && (int32_t)(now - until) >= 0) {
++        atomic_store(&s_verdict_until, until = 0);
++    }
++    return until ? s_verdict : NULL;
++}
 +
 +bool cardis_voice_test(int seconds)
 +{
@@ -6336,13 +6402,42 @@ index 00000000..9a893908
 +    atomic_store(&s_test_until, 0);
 +    s_test_from = 0;
 +    bool none = s_test_high < -99.f;
++    const char *says = none                             ? T("It didn't answer: look at its wires.", "Não respondeu: confira os fios.")
++                       : s_test_high - s_test_low >= 12 ? T("It hears you.", "Está captando a sua voz.")
++                                                        : T("Hardly any change: speak close to it, by its hole.",
++                                                            "Quase não variou: fale bem perto, do lado do furinho.");
++    if (mode == MUSE_MODE_IDLE) {
++        verdict(says);   /* else a note ended it */
++    }
 +    printf("@mic %s: %s %d dB, %s %d dB. %s\n", T("done", "fim"), T("quietest", "mais baixo"), none ? -100 : (int)s_test_low,
-+           T("loudest", "mais alto"), (int)s_test_high,
-+           none                              ? T("It didn't answer: look at its wires.", "Não respondeu: confira os fios.")
-+           : s_test_high - s_test_low >= 12 ? T("It hears you.", "Está captando a sua voz.")
-+                                             : T("Hardly any change: speak close to it, by its hole.",
-+                                                 "Quase não variou: fale bem perto, do lado do furinho."));
++           T("loudest", "mais alto"), (int)s_test_high, says);
 +    fflush(stdout);
++}
++
++#if CONFIG_MUSE_LL_CARDIS_M_VOICE
++/* It listens to the wires for up to 0.4 s: not on LVGL's task. */
++static void look_task(void *arg)
++{
++    (void)arg;
++    char what[sizeof(s_verdict)];
++    cardis_audio_look(what, sizeof(what));
++    ESP_LOGI(TAG, "%s", what);
++    verdict(what);
++    vTaskDelete(NULL);
++}
++#endif
++
++void cardis_voice_check(void)
++{
++    if (s_mic == CARDIS_MIC_READY) {
++        cardis_voice_test(CARDIS_MIC_TEST_S);
++        return;
++    }
++#if CONFIG_MUSE_LL_CARDIS_M_VOICE
++    if (xTaskCreate(look_task, "mic_look", 4096, NULL, 3, NULL) != pdPASS) {
++        verdict(T("Not enough memory right now.", "Sem memória agora."));
++    }
++#endif
 +}
 +
 +void cardis_voice_tick(uint32_t now, muse_mode_t mode)
@@ -6374,10 +6469,10 @@ index 00000000..9a893908
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_voice.h b/esp32/components/muse/boards/ll_cardis_m/cardis_voice.h
 new file mode 100644
-index 00000000..eab2cae6
+index 00000000..c0e4dd04
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_voice.h
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,90 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -6413,6 +6508,7 @@ index 00000000..eab2cae6
 + * microphone's test, and what the last note cost in RAM.
 + */
 +
++#define CARDIS_MIC_TEST_S 10
 +#define CARDIS_NOTE_S 15   /* the longest note: MAX_SECS in muse_voice.c, on every board */
 +
 +typedef enum {
@@ -6452,6 +6548,9 @@ index 00000000..eab2cae6
 +/* Listens for seconds, on the panel and in the log, and sends nothing. False: no microphone, or a turn is on. */
 +bool cardis_voice_test(int seconds);
 +bool cardis_voice_testing(uint32_t now, float *level, int *left_s);
++/* The menu's: the same, or with no microphone, what its wires carry. The panel says how it went, for a while. */
++void cardis_voice_check(void);
++const char *cardis_voice_verdict(uint32_t now);   /* NULL: nothing to say */
 +
 +/* What the microphone's three wires carry right now, in words for whoever soldered them (cardis_audio.c). For a gadget
 + * that found none. */
@@ -6466,10 +6565,10 @@ index 00000000..eab2cae6
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
 new file mode 100644
-index 00000000..48353cfa
+index 00000000..ca5e2286
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,199 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -6617,6 +6716,12 @@ index 00000000..48353cfa
 +#define CARDIS_SPK_WS (cardis_config()->spk_ws)
 +#define CARDIS_SPK_DIN (cardis_config()->spk_din)
 +#define CARDIS_AMP_SD (cardis_config()->amp_sd)
++/* Its supply is a cell whose charge it reads. Without one it's on a supply that keeps the displays lit. */
++#if CONFIG_MUSE_BOARD_LILYGO_T8_C3
++#define CARDIS_ON_CELL (cardis_config()->battery != 0)
++#else
++#define CARDIS_ON_CELL false
++#endif
 +
 +#if CONFIG_MUSE_BOARD_LILYGO_T8_C3
 +/* Keeps Wi-Fi within the unit's wifi_power from now on (main/cardis_wifi.c). After the driver's first start, before it connects. */
@@ -20988,7 +21093,7 @@ index 00000000..c92cd237
 +}
 +#endif
 diff --git a/esp32/components/muse/muse_input.c b/esp32/components/muse/muse_input.c
-index 22e5ef92..615f531a 100644
+index 22e5ef92..9dde571c 100644
 --- a/esp32/components/muse/muse_input.c
 +++ b/esp32/components/muse/muse_input.c
 @@ -60,6 +60,9 @@
@@ -21001,7 +21106,31 @@ index 22e5ef92..615f531a 100644
  #include "muse_charged.h"
  #include "muse_chat.h"
  #include "muse_options.h"
-@@ -2848,6 +2851,11 @@ static bool console_command(char *line, bool whole)
+@@ -1215,6 +1218,9 @@ static bool s_usb_seen, s_usb_last;   /* the last good reading's USB (power_obse
+ /* check_sleep's: the last time a lit panel was held (a turn, a reply, USB), or, on a screen_on_external_power
+  * board, the reading that first showed the unplug. The timeout runs from there. Input task. */
+ static int64_t s_held_seen_us;
++#if CONFIG_MUSE_CARDIS
++static atomic_bool s_off_asked;   /* dark by muse_input_screen_off(), and not lit since */
++#endif
+ 
+ /* Each power reading, the regular ones and a low-battery power-off's rechecks alike, into the state before
+  * anything slower (the battery meter, its log and flash): what muse_state_usb_hold() goes by (a failed read: no
+@@ -1383,6 +1389,13 @@ static void check_sleep(void)
+     if (muse_board->screen_on_external_power && muse_input_charged_hold()) {
+         /* USB keeps this board's screen on: a dark one lights, but not while it powers off. */
+         s_held_seen_us = esp_timer_get_time();
++#if CONFIG_MUSE_CARDIS
++        if (!muse_state_asleep()) {
++            atomic_store(&s_off_asked, false);
++        } else if (atomic_load(&s_off_asked)) {
++            return;
++        }
++#endif
+         if (muse_state_asleep() && muse_state_mode(NULL) != MUSE_MODE_OFF) {
+             set_asleep(false, "USB power");
+         }
+@@ -2848,6 +2861,11 @@ static bool console_command(char *line, bool whole)
          return true;
      }
  #endif
@@ -21013,11 +21142,42 @@ index 22e5ef92..615f531a 100644
  #if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
      if (!strcmp(line, "review.next") || !strcmp(line, "review.prev")) {
          set_asleep(false, "reply review");
+@@ -4072,6 +4090,14 @@ esp_err_t muse_input_start(QueueHandle_t queue)
+     return ESP_OK;
+ }
+ 
++#if CONFIG_MUSE_CARDIS
++void muse_input_screen_off(void)
++{
++    atomic_store(&s_off_asked, true);
++    muse_state_set_asleep(true);
++}
++#endif
++
+ void muse_input_wake(const char *why)
+ {
+     if (!muse_state_asleep()) {
+diff --git a/esp32/components/muse/muse_input.h b/esp32/components/muse/muse_input.h
+index ea16b5c3..ef712db1 100644
+--- a/esp32/components/muse/muse_input.h
++++ b/esp32/components/muse/muse_input.h
+@@ -117,6 +117,11 @@ bool muse_input_console_post(const char *line);
+ /* From any task: the screen on now (and its idle timer reset), as a press
+  * would, for something the user must see (a Live call's subtitles). */
+ void muse_input_wake(const char *why);
++#if CONFIG_MUSE_CARDIS
++/* From any task: the screen off because someone asked, so external power doesn't light it again
++ * (muse_board_t.screen_on_external_power); a press or whatever else wakes it does. */
++void muse_input_screen_off(void);
++#endif
+ 
+ /* Asks for a hands-free call now (MUSE_PTT_CALL of the current epoch: a device's own wake word, say), from any task,
+  * and wakes the screen and a resting voice task for it. False, asking nothing, in a build without live calls, if the
 diff --git a/esp32/components/muse/muse_lang.c b/esp32/components/muse/muse_lang.c
-index 9eb67456..60fe75f9 100644
+index 9eb67456..967bf2e2 100644
 --- a/esp32/components/muse/muse_lang.c
 +++ b/esp32/components/muse/muse_lang.c
-@@ -323,9 +323,17 @@ static const muse_lang_entry_t MENU[] = {
+@@ -323,9 +323,24 @@ static const muse_lang_entry_t MENU[] = {
      { "Volume", "Volume" },
      { "Speaker", "Alto-falante" },
      { "Brightness", "Brilho" },
@@ -21025,6 +21185,13 @@ index 9eb67456..60fe75f9 100644
 +    { "Turn both displays", "Girar as duas telas" },
 +    { "Turn the avatar", "Girar o avatar" },
 +    { "Turn the panel", "Girar o painel" },
++    { "Look for an update", "Procurar atualização" },
++    { "New: %s", "Nova: %s" },
++    { "Look", "Procurar" },
++    { "Test the microphone", "Testar o microfone" },
++    { "Test", "Testar" },
++    { "Health", "Saúde da placa" },
++    { "Restart now? The pairing, Wi-Fi and the settings stay.", "Reiniciar agora? O pareamento, o Wi-Fi e os ajustes continuam." },
 +#endif
      { "Mic gain", "Ganho do mic" },
      { "Auto-sleep", "Repouso automático" },
@@ -21035,7 +21202,7 @@ index 9eb67456..60fe75f9 100644
      { "Phone setup", "Config. pelo celular" },
      { "Status", "Status" },
      { "Battery", "Bateria" },
-@@ -346,6 +354,9 @@ static const muse_lang_entry_t MENU[] = {
+@@ -346,6 +361,9 @@ static const muse_lang_entry_t MENU[] = {
      { "Esc Cancel", "Esc Cancelar" },
      { LV_SYMBOL_DOWN " Down", LV_SYMBOL_DOWN " Descer" },
      { "Down " LV_SYMBOL_RIGHT, "Descer " LV_SYMBOL_RIGHT },
@@ -21045,7 +21212,7 @@ index 9eb67456..60fe75f9 100644
      /* Values */
      { "On", "Ligado" },
      { "Off", "Desligado" },
-@@ -556,9 +567,13 @@ const char *muse_lang_menu(const char *en)
+@@ -556,9 +574,13 @@ const char *muse_lang_menu(const char *en)
  /* LVGL's Montserrat has ASCII and its symbols; fonts/muse_font_vi_<px>.c has
   * Montserrat's Vietnamese letters at the same size and baseline, and
   * fonts/muse_font_pt_<px>.c its Portuguese ones (with 16 px for the touch
@@ -21208,10 +21375,10 @@ index 00000000..601f7114
 +
 +void muse_lv_reserve_stats(muse_lv_reserve_t *out);
 diff --git a/esp32/components/muse/muse_menu.c b/esp32/components/muse/muse_menu.c
-index 61b2b656..a4f43c9b 100644
+index 61b2b656..b33dd764 100644
 --- a/esp32/components/muse/muse_menu.c
 +++ b/esp32/components/muse/muse_menu.c
-@@ -48,6 +48,16 @@
+@@ -48,6 +48,19 @@
  #if CONFIG_MUSE_APP_VIEW
  #include "muse_app_view.h"
  #endif
@@ -21222,13 +21389,16 @@ index 61b2b656..a4f43c9b 100644
 +#include "muse_pixel_avatar.h"
 +#endif
 +#if CONFIG_MUSE_CARDIS
++#include "boards/ll_cardis_m/cardis_health.h"
 +#include "boards/ll_cardis_m/cardis_ui.h"
++#include "boards/ll_cardis_m/cardis_update.h"
++#include "boards/ll_cardis_m/cardis_voice.h"
 +#include "boards/ll_cardis_m/ll_cardis_m.h"
 +#endif
  
  static const char *TAG = "muse_menu";
  
-@@ -65,6 +75,14 @@ static const char *TAG = "muse_menu";
+@@ -65,6 +78,14 @@ static const char *TAG = "muse_menu";
  #define FONT_COMPACT (&lv_font_montserrat_14)
  #endif
  
@@ -21243,7 +21413,7 @@ index 61b2b656..a4f43c9b 100644
  #define IDLE_CLOSE_S 30.0f      /* back to the face if left alone */
  #define REFRESH_S 0.25f
  
-@@ -77,6 +95,11 @@ typedef enum {
+@@ -77,6 +98,13 @@ typedef enum {
      ITEM_VOLUME,
      ITEM_SPEAKER,
      ITEM_BRIGHTNESS,
@@ -21251,11 +21421,13 @@ index 61b2b656..a4f43c9b 100644
 +    ITEM_TURN,
 +    ITEM_TURN_MAIN,
 +    ITEM_TURN_PANEL,
++    ITEM_UPDATE,
++    ITEM_MIC_TEST,
 +#endif
      ITEM_MIC,
  #if CONFIG_MUSE_WAKEWORD_ENABLE
      ITEM_WAKE,
-@@ -84,6 +107,9 @@ typedef enum {
+@@ -84,6 +112,9 @@ typedef enum {
      ITEM_SLEEP,
  #if CONFIG_MUSE_SMALL_FULL_REPLY
      ITEM_TEXT,
@@ -21265,7 +21437,23 @@ index 61b2b656..a4f43c9b 100644
  #endif
      ITEM_PHONE,
      ITEM_WIFI,
-@@ -110,6 +136,11 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
+@@ -98,9 +129,15 @@ typedef enum {
+     ITEM_APPS,
+ #endif
+     ITEM_INFO,
++#if CONFIG_MUSE_CARDIS
++    ITEM_HEALTH,
++#endif
+     ITEM_BATTERY,
+     ITEM_RESET,
+     ITEM_SLEEP_NOW,
++#if CONFIG_MUSE_CARDIS
++    ITEM_RESTART,
++#endif
+     ITEM_POWER,
+     ITEM_CLOSE,
+     ITEM_COUNT,
+@@ -110,6 +147,15 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
      [ITEM_VOLUME] = "Volume",
      [ITEM_SPEAKER] = "Speaker",
      [ITEM_BRIGHTNESS] = "Brightness",
@@ -21273,11 +21461,15 @@ index 61b2b656..a4f43c9b 100644
 +    [ITEM_TURN] = "Turn both displays",
 +    [ITEM_TURN_MAIN] = "Turn the avatar",
 +    [ITEM_TURN_PANEL] = "Turn the panel",
++    [ITEM_UPDATE] = "Look for an update",
++    [ITEM_MIC_TEST] = "Test the microphone",
++    [ITEM_HEALTH] = "Health",
++    [ITEM_RESTART] = "Restart",
 +#endif
      [ITEM_MIC] = "Mic gain",
  #if CONFIG_MUSE_WAKEWORD_ENABLE
      [ITEM_WAKE] = "Wake word",
-@@ -117,6 +148,9 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
+@@ -117,6 +163,9 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
      [ITEM_SLEEP] = "Auto-sleep",
  #if CONFIG_MUSE_SMALL_FULL_REPLY
      [ITEM_TEXT] = "Text size",
@@ -21287,7 +21479,7 @@ index 61b2b656..a4f43c9b 100644
  #endif
      [ITEM_PHONE] = "Phone setup",
      [ITEM_WIFI] = "Wi-Fi",
-@@ -143,6 +177,11 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
+@@ -143,6 +192,15 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
      [ITEM_VOLUME] = "Change",
      [ITEM_SPEAKER] = "Toggle",
      [ITEM_BRIGHTNESS] = "Change",
@@ -21295,11 +21487,15 @@ index 61b2b656..a4f43c9b 100644
 +    [ITEM_TURN] = "Change",
 +    [ITEM_TURN_MAIN] = "Change",
 +    [ITEM_TURN_PANEL] = "Change",
++    [ITEM_UPDATE] = "Look",
++    [ITEM_MIC_TEST] = "Test",
++    [ITEM_HEALTH] = "Open",
++    [ITEM_RESTART] = "Select",
 +#endif
      [ITEM_MIC] = "Change",
  #if CONFIG_MUSE_WAKEWORD_ENABLE
      [ITEM_WAKE] = "Toggle",
-@@ -150,6 +189,9 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
+@@ -150,6 +208,9 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
      [ITEM_SLEEP] = "Change",
  #if CONFIG_MUSE_SMALL_FULL_REPLY
      [ITEM_TEXT] = "Change",
@@ -21309,7 +21505,30 @@ index 61b2b656..a4f43c9b 100644
  #endif
      [ITEM_PHONE] = "Toggle",
      [ITEM_WIFI] = "Toggle",
-@@ -230,8 +272,17 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color,
+@@ -189,6 +250,10 @@ typedef enum {
+     VIEW_BATTERY,
+     VIEW_POWER,
+     VIEW_RESET,
++#if CONFIG_MUSE_CARDIS
++    VIEW_HEALTH,
++    VIEW_RESTART,
++#endif
+ } view_t;
+ 
+ static QueueHandle_t s_keys;
+@@ -207,6 +272,11 @@ static lv_obj_t *s_root;
+ static lv_obj_t *s_title;
+ static lv_obj_t *s_list;
+ static lv_obj_t *s_rows[ITEM_COUNT];
++#if CONFIG_MUSE_CARDIS
++#define NO_ROW(i) (!s_rows[i])   /* what the gadget doesn't have (cardis_item) was never made */
++#else
++#define NO_ROW(i) false
++#endif
+ static lv_obj_t *s_values[ITEM_COUNT];
+ static lv_obj_t *s_page;        /* status and power-off confirmation text */
+ static lv_obj_t *s_page_box;    /* s_page's window, which scrolls a page that runs past it */
+@@ -230,8 +300,17 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color,
  static void set_text(lv_obj_t *l, const char *text)
  {
      text = muse_lang_menu(text);
@@ -21328,7 +21547,7 @@ index 61b2b656..a4f43c9b 100644
              const lv_font_t *font = muse_lang_label_font(text, s_fine);
              lv_obj_set_style_text_font(l, font, 0);
              if (l == s_title) {
-@@ -276,6 +327,10 @@ static void page_hint(void)
+@@ -276,7 +355,14 @@ static void page_hint(void)
          return;
      }
      lv_obj_update_layout(s_page_box);
@@ -21337,9 +21556,13 @@ index 61b2b656..a4f43c9b 100644
 +        lv_obj_set_y(s_page, spare > 0 ? spare / 2 : 0);
 +    }
      bool page = s_view == VIEW_STATUS || s_view == VIEW_BATTERY;
++#if CONFIG_MUSE_CARDIS
++    page = page || s_view == VIEW_HEALTH;
++#endif
      set_text(s_hint_down, lv_obj_get_scroll_bottom(s_page_box) > 0 ? s_down_text : (page ? "Back" : "Cancel"));
  }
-@@ -315,6 +370,45 @@ static const char *sleep_name(int secs)
+ 
+@@ -315,6 +401,45 @@ static const char *sleep_name(int secs)
      return "Custom";
  }
  
@@ -21385,7 +21608,7 @@ index 61b2b656..a4f43c9b 100644
  static void value_text(int item, char *buf, size_t n)
  {
      static const char *const WIFI_VALUES[] = { "Off", "Not set", "Joining", "On", "Failed", "Not found" };
-@@ -331,6 +425,18 @@ static void value_text(int item, char *buf, size_t n)
+@@ -331,6 +456,24 @@ static void value_text(int item, char *buf, size_t n)
      case ITEM_BRIGHTNESS:
          snprintf(buf, n, "%d%%", muse_settings_brightness());
          break;
@@ -21400,11 +21623,17 @@ index 61b2b656..a4f43c9b 100644
 +    case ITEM_TURN_PANEL:
 +        strlcpy(buf, cardis_flipped() & turned_by(item) ? "180\u00b0" : "0\u00b0", n);
 +        break;
++    case ITEM_UPDATE: {
++        cardis_update_status_t u;
++        cardis_update_get(&u);
++        snprintf(buf, n, u.found[0] ? muse_lang_menu("New: %s") : "v%s", u.found[0] ? u.found : u.running);
++        break;
++    }
 +#endif
      case ITEM_MIC:
          snprintf(buf, n, "%d dB", muse_settings_mic_gain());
          break;
-@@ -346,6 +452,11 @@ static void value_text(int item, char *buf, size_t n)
+@@ -346,6 +489,11 @@ static void value_text(int item, char *buf, size_t n)
      case ITEM_TEXT:
          strlcpy(buf, TEXT_NAMES[muse_settings_text_size()], n);
          break;
@@ -21416,20 +21645,78 @@ index 61b2b656..a4f43c9b 100644
  #endif
      case ITEM_PHONE:
          strlcpy(buf, muse_settings_ble_on() ? "On" : "Off", n);
-@@ -462,6 +573,11 @@ static bool item_shown(int i)
-     if (i == ITEM_CALL) {
+@@ -390,6 +538,7 @@ static void value_text(int item, char *buf, size_t n)
+     }
+ }
+ 
++#if !CONFIG_MUSE_CARDIS   /* cardis_ui_status_text */
+ static void status_text(char *buf, size_t n)
+ {
+     muse_wifi_status_t w;
+@@ -413,6 +562,7 @@ static void status_text(char *buf, size_t n)
+              esp_app_get_description()->version);
+     muse_text_to_label(buf, n);   /* network and phone names can have curly quotes */
+ }
++#endif
+ 
+ static void pm_text(char out[24], int pm)
+ {
+@@ -455,6 +605,35 @@ static void battery_text(char *buf, size_t n)
+              wakes, busy);
+ }
+ 
++#if CONFIG_MUSE_CARDIS
++/* Only what does something on this gadget, as it's wired: known by the time the menu is built, and until a restart. */
++static bool cardis_item(int i)
++{
++    switch (i) {
++    case ITEM_VOLUME:
++    case ITEM_SPEAKER:
++        return muse_board->audio_init != NULL;   /* an amplifier (board_ll_cardis_m.c, init) */
++    case ITEM_TURN_MAIN:
++    case ITEM_TURN_PANEL:
++        return !cardis_mirrored();   /* one picture on both */
++    case ITEM_UPDATE:
++        return sizeof(CONFIG_MUSE_LL_CARDIS_M_UPDATE_REPO) > 1;   /* where it looks */
++    case ITEM_MIC_TEST:
++        return cardis_voice_mic() != CARDIS_MIC_OFF;   /* with none found too: it says what the wires carry */
++    case ITEM_MIC:
++        return cardis_voice_ready();
++    case ITEM_SLEEP:     /* on a supply the displays stay lit (screen_on_external_power) */
++    case ITEM_BATTERY:
++        return CARDIS_ON_CELL;
++    case ITEM_PHONE:     /* for a developer's page over Bluetooth (tools/muse/ble_setup.html) */
++    case ITEM_POWER:     /* no switch for the chip to open */
++        return false;
++    default:
++        return true;
++    }
++}
++#endif
++
+ /* A row the board offers: the call's only where a call works (muse_call_supported, as Settings and the home). */
+ static bool item_shown(int i)
+ {
+@@ -463,8 +642,12 @@ static bool item_shown(int i)
          return muse_call_supported();
      }
-+#endif
-+#if CONFIG_MUSE_CARDIS
-+    if (i == ITEM_TURN_MAIN || i == ITEM_TURN_PANEL) {
-+        return !cardis_mirrored();   /* one picture on both */
-+    }
  #endif
++#if CONFIG_MUSE_CARDIS
++    return cardis_item(i);
++#else
      (void)i;
      return true;
-@@ -484,6 +600,9 @@ static void refresh(void)
++#endif
+ }
+ 
+ /* Its place in the list as shown (a hidden row takes none). */
+@@ -482,11 +665,20 @@ static void refresh(void)
+     char buf[256];   /* a page whose labels and names are UTF-8 (status_text) */
+     if (s_view == VIEW_LIST) {
          for (int i = 0; i < ITEM_COUNT; i++) {
++            if (NO_ROW(i)) {
++                continue;
++            }
              value_text(i, buf, sizeof(buf));
              set_text(s_values[i], buf);
 +            if (ROUND) {
@@ -21438,7 +21725,54 @@ index 61b2b656..a4f43c9b 100644
          }
          if (s_sel != s_shown_sel) {
              for (int i = 0; i < ITEM_COUNT; i++) {
-@@ -592,6 +711,17 @@ static void activate(int item, int direction)
++                if (NO_ROW(i)) {
++                    continue;
++                }
+                 lv_obj_set_style_bg_opa(s_rows[i], i == s_sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+             }
+             /* Scroll by whole rows so none is ever cut in half. */
+@@ -501,9 +693,19 @@ static void refresh(void)
+             s_shown_sel = s_sel;
+         }
+     } else if (s_view == VIEW_STATUS) {
++#if CONFIG_MUSE_CARDIS
++        cardis_ui_status_text(buf, sizeof(buf));   /* what panel.status shows: no phone, no battery */
++#else
+         status_text(buf, sizeof(buf));
++#endif
++        set_text(s_page, buf);
++        page_hint();
++#if CONFIG_MUSE_CARDIS
++    } else if (s_view == VIEW_HEALTH) {
++        cardis_health_text(buf, sizeof(buf));
+         set_text(s_page, buf);
+         page_hint();
++#endif
+     } else if (s_view == VIEW_BATTERY) {
+         int64_t now = esp_timer_get_time();
+         if (!s_batt_shown_us || now - s_batt_shown_us >= 1000000) {
+@@ -533,6 +735,20 @@ static void show(view_t view)
+         set_text(s_hint_down, muse_board->keyboard ? "Esc Back" : "Back");
+         select_hint("Back");
+         break;
++#if CONFIG_MUSE_CARDIS
++    case VIEW_HEALTH:
++        set_text(s_title, "Health");
++        set_text(s_hint_down, "Back");
++        select_hint("Back");
++        break;
++    case VIEW_RESTART:
++        set_text(s_title, "Restart");
++        set_text(s_page, "Restart now? The pairing, Wi-Fi and the settings stay.");
++        set_text(s_hint_down, "Cancel");
++        select_hint("Restart");
++        page_hint();
++        break;
++#endif
+     case VIEW_POWER: {
+         char text[96];
+         snprintf(text, sizeof(text), muse_lang_menu("Turn Muse off?\n\nPress the %s button to turn it back on."),
+@@ -592,6 +808,31 @@ static void activate(int item, int direction)
          muse_settings_set_brightness(value_step(BRIGHT_STEPS, COUNT(BRIGHT_STEPS), muse_settings_brightness(), direction));
  #endif
          break;
@@ -21452,11 +21786,25 @@ index 61b2b656..a4f43c9b 100644
 +        }
 +        break;
 +    }
++    case ITEM_UPDATE:   /* the panel says how it goes */
++        muse_menu_close();
++        cardis_ui_update_ask();
++        return;
++    case ITEM_MIC_TEST:
++        muse_menu_close();
++        cardis_voice_check();
++        return;
++    case ITEM_HEALTH:
++        show(VIEW_HEALTH);
++        return;
++    case ITEM_RESTART:
++        show(VIEW_RESTART);
++        return;
 +#endif
      case ITEM_MIC:
          muse_settings_set_mic_gain(value_step(GAIN_STEPS, COUNT(GAIN_STEPS), muse_settings_mic_gain(), direction));
          break;
-@@ -607,6 +737,11 @@ static void activate(int item, int direction)
+@@ -607,6 +848,11 @@ static void activate(int item, int direction)
      case ITEM_TEXT:
          muse_settings_set_text_size((muse_settings_text_size() + (direction < 0 ? COUNT(TEXT_NAMES) - 1 : 1)) % COUNT(TEXT_NAMES));
          break;
@@ -21468,7 +21816,53 @@ index 61b2b656..a4f43c9b 100644
  #endif
      case ITEM_PHONE:
          muse_ble_phone_setup(!muse_settings_ble_on());
-@@ -748,6 +883,52 @@ static int bar_slot(const muse_button_hint_t *icon)
+@@ -650,7 +896,11 @@ static void activate(int item, int direction)
+         return;
+     case ITEM_SLEEP_NOW:
+         muse_menu_close();
++#if CONFIG_MUSE_CARDIS
++        muse_input_screen_off();
++#else
+         muse_state_set_asleep(true);
++#endif
+         return;
+     case ITEM_RESET:
+         show(VIEW_RESET);
+@@ -691,6 +941,9 @@ static void handle(muse_menu_key_t key)
+         break;
+     case VIEW_STATUS:
+     case VIEW_BATTERY:
++#if CONFIG_MUSE_CARDIS
++    case VIEW_HEALTH:
++#endif
+         /* Up and Down scroll a page that runs past the screen, then go back. */
+         if ((key == MUSE_MENU_DOWN || key == MUSE_MENU_UP) && page_scroll(key == MUSE_MENU_DOWN ? 1 : -1)) {
+             page_hint();
+@@ -701,6 +954,9 @@ static void handle(muse_menu_key_t key)
+         break;
+     case VIEW_POWER:
+     case VIEW_RESET:
++#if CONFIG_MUSE_CARDIS
++    case VIEW_RESTART:
++#endif
+         if ((key == MUSE_MENU_DOWN || key == MUSE_MENU_UP) && page_scroll(key == MUSE_MENU_DOWN ? 1 : -1)) {
+             page_hint();   /* the rest of the question; an arrow still never confirms */
+         } else if (key == MUSE_MENU_BACK || key == MUSE_MENU_LEFT ||
+@@ -708,6 +964,13 @@ static void handle(muse_menu_key_t key)
+             show(VIEW_LIST);
+         } else if (key == MUSE_MENU_SELECT) {
+             bool power = s_view == VIEW_POWER;
++#if CONFIG_MUSE_CARDIS
++            if (s_view == VIEW_RESTART) {
++                muse_menu_close();
++                muse_input_request_restart();
++                break;
++            }
++#endif
+             muse_menu_close();
+             if (power) muse_input_request_power_off();
+             else {
+@@ -748,6 +1011,55 @@ static int bar_slot(const muse_button_hint_t *icon)
      }
  }
  
@@ -21500,6 +21894,9 @@ index 61b2b656..a4f43c9b 100644
 +    lv_obj_set_size(s_list, ROUND_ROW_W, ROUND_ROWS * ROUND_ROW_H);
 +    lv_obj_align(s_list, LV_ALIGN_TOP_MID, 0, ROUND_LIST_Y);
 +    for (int i = 0; i < ITEM_COUNT; i++) {
++        if (NO_ROW(i)) {
++            continue;
++        }
 +        lv_obj_set_height(s_rows[i], ROUND_ROW_H);
 +        lv_obj_set_style_pad_hor(s_rows[i], 4, 0);
 +        lv_obj_set_style_radius(s_rows[i], 12, 0);
@@ -21521,7 +21918,19 @@ index 61b2b656..a4f43c9b 100644
  static void align_on_bar(lv_obj_t *l, int slot, int pad)
  {
      if (slot < 0) {
-@@ -860,6 +1041,11 @@ void muse_menu_build(lv_obj_t *parent, int w, int h)
+@@ -801,6 +1113,11 @@ void muse_menu_build(lv_obj_t *parent, int w, int h)
+     lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_OFF);
+     lv_obj_remove_flag(s_list, LV_OBJ_FLAG_CLICKABLE);
+     for (int i = 0; i < ITEM_COUNT; i++) {
++#if CONFIG_MUSE_CARDIS
++        if (!item_shown(i)) {
++            continue;   /* a row costs 0.4 KB of the board's RAM */
++        }
++#endif
+         lv_obj_t *r = lv_obj_create(s_list);
+         lv_obj_remove_style_all(r);
+         lv_obj_set_size(r, lv_pct(100), s_row_h);
+@@ -860,6 +1177,11 @@ void muse_menu_build(lv_obj_t *parent, int w, int h)
      }
      s_hint_select = label(s_root, font, COLOR_TEXT, "");
      align_on_bar(s_hint_select, select, pad);
@@ -22270,7 +22679,7 @@ index 6c57f31b..7d4d7b99 100644
  | FoloToy AI Passport | `esp32c3` | [`devices/sdkconfig.muse`](sdkconfig.muse), [`devices/sdkconfig.muse-ai-passport`](sdkconfig.muse-ai-passport) | `tools/muse/board.sh build ai-passport` |
 diff --git a/esp32/devices/guides/lilygo-t8-c3.md b/esp32/devices/guides/lilygo-t8-c3.md
 new file mode 100644
-index 00000000..336d883f
+index 00000000..02fcdec6
 --- /dev/null
 +++ b/esp32/devices/guides/lilygo-t8-c3.md
 @@ -0,0 +1,63 @@
@@ -22300,24 +22709,24 @@ index 00000000..336d883f
 +- `panel.show_text`: a few words show large, a long text scrolls. Write
 +  normally: accents, ° º ª, arrows and one-color ☀ ⛅ ☁ 🌧 ⛈ ❄ 🌫 💨 🌙 ☔ ⚡ 💧
 +  🌡 ✓ ✗ ⚠ ★ ❤ ⏰ 📅 🔔 show. Other emoji don't.
-+- `avatar.set_expression`: a look for a while, to react without words.
++- `avatar.set_expression`: a look for a while.
 +- `panel.set_brightness`: both; kept.
-+- `panel.set_rotation`: turns both pictures upside down (180) or back (0),
-+  or just one; kept.
-+- `panel.status`: connection, memory, uptime.
-+- `update.check`: the gadget restarts to look, away for half a minute.
-+  Installing waits for a press on it, or 3 am.
-+- Voice: holding the button records up to 15 s and sends it; answer in a few
-+  sentences of text. `last_note` says how the last one went.
++- `panel.set_rotation`: both pictures upside down (180) or back (0), or
++  just one; kept.
++- `panel.status`: connection, memory, uptime. `screens_on` false: the owner
++  turned them off; a press shows them, with what you wrote.
++- `update.check`: away a few seconds to look, as from its menu. Installing
++  waits for a press or 3 am, and restarts it.
++- Voice: held, the button sends up to 15 s. Answer in a few sentences of text.
++  `last_note` says how the last one went.
 +
 +## Health
 +
 +`device.health` says in `resets` why it last restarted and how often it has.
 +
 +- `warnings` with `last_reset_...`: a supply drop (`brownout`), a freeze
-+  (`watchdog`) or a program error (`panic`). Tell the owner, with `text` and
-+  `at`.
-+- `microphone_stopped_answering`: a loose wire. The owner checks it.
++  (`watchdog`) or a program error (`panic`). Tell the owner `text` and `at`.
++- `microphone_stopped_answering`: a loose wire to check.
 +- `kind` `update` is no fault: it looks for new firmware nightly.
 +- `power_on` is the plug or the reset button. One nobody made may be a power
 +  cut. Only a drop to about 2.5 V is noticed.
@@ -22325,8 +22734,8 @@ index 00000000..336d883f
 +
 +## Controls
 +
-+One button. A tap opens the menu, steps down it, moves through a question's
-+options and confirms pairing. Holding it speaks, or picks.
++One button. A tap opens the menu, moves down it or a question's options, and
++confirms pairing. Holding it speaks, or picks.
 +
 +## Recovery
 +
@@ -22334,8 +22743,8 @@ index 00000000..336d883f
 +
 +## Limits
 +
-+- Little memory: no images, texts of up to 512 bytes, and the avatar holds
-+  still while memory runs short.
++- Little memory: no images, texts of up to 512 bytes. When it runs short the
++  avatar holds still.
 +- Brightness dims the picture, not the backlight: black still glows.
 diff --git a/esp32/devices/guides/ll-cardis-m.md b/esp32/devices/guides/ll-cardis-m.md
 new file mode 100644
@@ -22405,10 +22814,10 @@ index 00000000..21004681
 +- Brightness dims the picture, not the backlight: black still glows.
 diff --git a/esp32/devices/lilygo-t8-c3.md b/esp32/devices/lilygo-t8-c3.md
 new file mode 100644
-index 00000000..554c8eb8
+index 00000000..6c4010b2
 --- /dev/null
 +++ b/esp32/devices/lilygo-t8-c3.md
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,332 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -22556,7 +22965,7 @@ index 00000000..554c8eb8
 +| Alto-falante e fita de LED | opcionais | não: faltam pinos e um segundo I2S |
 +| Meu Muse, chamadas ao vivo | experimentais | não |
 +| Atualização | duas áreas, volta sozinha se der errado | uma área, sem volta automática |
-+| Busca de versão nova | sem parar a conversa | reinicia para buscar |
++| Busca de versão nova | sem parar a conversa | a pedida para a conversa por uns segundos; a da madrugada reinicia |
 +
 +## Como coube
 +
@@ -22586,7 +22995,8 @@ index 00000000..554c8eb8
 +  tem 6 KB próprios para quando o resto acaba (`MUSE_LV_RESERVE_BYTES`,
 +  `components/muse/muse_lv_mem.c`). A tela que mais pede usa perto de 4.
 +- Virar uma tela de cabeça para baixo não gasta memória: o controlador do display muda a ordem
-+  em que varre a imagem (MADCTL). Os três itens "Girar" do menu ocupam 2,4 KB.
++  em que varre a imagem (MADCTL). Os três itens "Girar" do menu ocupam 2,4 KB. As linhas do
++  menu que não têm efeito na placa, como Volume, não são criadas.
 +
 +Até a 1.8.0, a renovação da credencial com um texto no painel derrubava a placa: o arco de
 +"Conectando", que gira durante a renovação, pede 1824 bytes por volta, e sobravam 1300. No emulador, com o clima longo rolando, um servidor
@@ -22724,7 +23134,7 @@ index 00000000..554c8eb8
 +| 7 | Com o microfone: o roteiro **Falar com o Muse** do [README da Super Mini](../tools/muse/devils_eye_arduino/MuseSuperMini/README.md) | "Ouvindo", depois a resposta em texto. Depois, `>panel?`: em `last_note`, `free_recording` acima de 20000 |
 +| 8 | A página do avatar: conectar, capturar, enviar | o seu avatar no display 1, e ele continua lá depois de desligar |
 +| 9 | Um toque no botão, e depois um toque por item | o menu inteiro dentro do círculo, com o valor embaixo de cada nome |
-+| 10 | Um release seu, e `>update.check` | reinicia, avisa, instala, abre e diz "Atualizado", com o seu avatar |
++| 10 | Um release seu, e `>update.check` | avisa em segundos, sem reiniciar; ao segurar o botão, reinicia, instala, abre e diz "Atualizado", com o seu avatar |
 +
 +O item 5 é o que mais importa: é a única medida que o emulador não dá, porque ele não
 +tem Wi-Fi nem Bluetooth. Se vier menos que isso, mande a resposta de `>panel?`.
@@ -22742,7 +23152,7 @@ index 00000000..554c8eb8
 +  ido junto. O teste dos fios mostra isso em dois minutos.
 diff --git a/esp32/devices/ll-cardis-m.md b/esp32/devices/ll-cardis-m.md
 new file mode 100644
-index 00000000..5cfe3690
+index 00000000..5be37132
 --- /dev/null
 +++ b/esp32/devices/ll-cardis-m.md
 @@ -0,0 +1,589 @@
@@ -23022,8 +23432,8 @@ index 00000000..5cfe3690
 +
 +Ao ligar, o firmware escuta o microfone por cerca de meio segundo. Se achar, o
 +Muse oferece voz. Se não achar, solta os pinos e segue sem voz. As respostas a uma
-+mensagem de voz aparecem como texto no painel. O menu ainda mostra Volume e
-+Alto-falante, que são do SDK e aqui não têm efeito.
++mensagem de voz aparecem como texto no painel. Volume e
++Alto-falante só aparecem no menu com um amplificador ligado.
 +
 +**Alto-falante.** O firmware aceita um MAX98357A, com três pinos próprios em
 +"MAX98357A BCLK", "LRC" e "DIN", mas nesta placa os livres que restam (5, 21, 23,
@@ -23641,7 +24051,7 @@ index 5792d069..b53f2e06 100644
          bool "Enable private support bug reporting"
          default n
 diff --git a/esp32/main/app.c b/esp32/main/app.c
-index 5afe283f..e9821156 100644
+index 5afe283f..50b2f7ca 100644
 --- a/esp32/main/app.c
 +++ b/esp32/main/app.c
 @@ -142,6 +142,14 @@
@@ -23659,7 +24069,7 @@ index 5afe283f..e9821156 100644
  #include "setup_boot.h"
  #if CONFIG_MUSE_ENABLED
  #include "muse_glue.h"
-@@ -2742,6 +2750,20 @@ static void finish_vm_auth_refresh_task(void) {
+@@ -2742,6 +2750,42 @@ static void finish_vm_auth_refresh_task(void) {
  #endif
  }
  
@@ -23677,10 +24087,32 @@ index 5afe283f..e9821156 100644
 +}
 +#endif
 +
++#if CONFIG_MUSE_SESSION_YIELDS
++#define BETWEEN_ANSWER_MS 1500           // a command's answer is out by then
++#define BETWEEN_GATE_MS (20 * 1000)      // a credential refresh or a wake is over by then
++
++static void between_sessions_task(void *arg) {
++    void (*work)(bool) = (void (*)(bool))arg;
++    vTaskDelay(pdMS_TO_TICKS(BETWEEN_ANSWER_MS));
++    bool gate = operation_gate_take(pdMS_TO_TICKS(BETWEEN_GATE_MS), "work between sessions");
++    bool session = gate && noise_ctrl_is_running();
++    if (session) session_makes_room();
++    work(gate);
++    if (session) (void)noise_ctrl_reconnect(strcmp(s_ui_wifi, "down") == 0 ? NULL : s_ui_wifi);
++    if (gate) operation_gate_give();
++    stack_monitor_record(NULL);
++    vTaskDelete(NULL);
++}
++
++bool app_between_sessions(void (*work)(bool alone)) {
++    return xTaskCreate(between_sessions_task, "between", 8192, (void *)work, 4, NULL) == pdPASS;
++}
++#endif
++
  static void vm_auth_refresh_task(void *arg) {
      (void)arg;
  
-@@ -2759,8 +2781,15 @@ static void vm_auth_refresh_task(void *arg) {
+@@ -2759,8 +2803,15 @@ static void vm_auth_refresh_task(void *arg) {
  
      ESP_LOGI(TAG, "refreshing VM credentials and reconnecting");
      if (wifi_mgr_is_connected() && config_is_provisioned()) {
@@ -23696,7 +24128,7 @@ index 5afe283f..e9821156 100644
          }
      } else {
          ESP_LOGW(TAG, "cannot refresh VM credentials without WiFi and pairing");
-@@ -2910,6 +2939,9 @@ static void vm_wake_task(void *arg) {
+@@ -2910,6 +2961,9 @@ static void vm_wake_task(void *arg) {
          if (hold && esp_timer_get_time() < hold->due_us) hold = NULL;   // that VM is held off still
          if (hold) {
              ESP_LOGI(TAG, "VM %s unreachable; asking the API to wake it", vm_id);
@@ -23706,7 +24138,7 @@ index 5afe283f..e9821156 100644
              long retry_after_s = -1;
              int rc = vm_api_wake_vm(access, vm_id, &retry_after_s);
              if (rc == VM_API_ERR_AUTH && have_operation_gate) {
-@@ -2937,6 +2969,9 @@ static void vm_wake_task(void *arg) {
+@@ -2937,6 +2991,9 @@ static void vm_wake_task(void *arg) {
                               rc == VM_API_ERR_AUTH ? "refused to wake the VM" : "has no wake for the VM (HTTP 404)");
                  }
              }
@@ -23716,7 +24148,7 @@ index 5afe283f..e9821156 100644
          }
          free(access);
          if (have_operation_gate) operation_gate_give();
-@@ -5372,6 +5407,12 @@ static cJSON *on_ws_command(
+@@ -5372,6 +5429,12 @@ static cJSON *on_ws_command(
          return async;
      }
  #endif
@@ -23729,7 +24161,7 @@ index 5afe283f..e9821156 100644
  #if CONFIG_MUSE_STACKCHAN_COMMANDS
      if (strncmp(command, "stackchan.", 10) == 0) {
          cJSON *result = stackchan_command(command, params);
-@@ -7381,6 +7422,9 @@ void app_run(void) {
+@@ -7381,6 +7444,9 @@ void app_run(void) {
  #endif
      identity_init();
      muse_boot_mark("identity");
@@ -23739,7 +24171,7 @@ index 5afe283f..e9821156 100644
      // Before any join: the trial's clock, and what counts its network's joins
      // and answers as they come (wifi_trial_tick()).
      s_trial_clock_lock = xSemaphoreCreateMutex();
-@@ -7463,6 +7507,14 @@ void app_run(void) {
+@@ -7463,6 +7529,14 @@ void app_run(void) {
      // session, BLE or the tunnel take any memory. Does not return.
      if (ota_boot_requested()) ota_boot_run(join_wifi_for_ota_boot);
  #endif
@@ -23754,7 +24186,7 @@ index 5afe283f..e9821156 100644
  
      noise_ctrl_init(identity_node_id(), identity_ble_name(), on_ws_control_status);
      noise_ctrl_set_command_cb(on_ws_command);
-@@ -7911,6 +7963,9 @@ void app_run(void) {
+@@ -7911,6 +7985,9 @@ void app_run(void) {
              if (!ovr_ssid[0]) {
                  persist_connected_wifi_channel();
              }
@@ -23764,6 +24196,22 @@ index 5afe283f..e9821156 100644
              if (config_is_provisioned()) {
                  ESP_LOGI(TAG, "found device credentials in NVS, fetching leased VM");
                  bool connected = false;
+diff --git a/esp32/main/app.h b/esp32/main/app.h
+index 657bf5c5..7a5ec2c8 100644
+--- a/esp32/main/app.h
++++ b/esp32/main/app.h
+@@ -42,6 +42,11 @@ void app_run(void);
+ // by ota_start before return. Authentication and stale replies are the caller's.
+ bool app_start_remote_ota(const char *url, bool force, ota_status_cb cb, void *user);
+ 
++// Runs work once, on a task of its own, with Muse's session ended meanwhile: for a TLS connection the heap has no
++// room for beside it (CONFIG_MUSE_SESSION_YIELDS). alone is false when another setup operation kept the session up.
++// It starts a moment later, so that a command that asked for it is answered first. False: it won't run.
++bool app_between_sessions(void (*work)(bool alone));
++
+ // How joining one of the saved Wi-Fi networks went.
+ typedef enum {
+     APP_WIFI_JOINED,
 diff --git a/esp32/main/cardis_avatar.c b/esp32/main/cardis_avatar.c
 new file mode 100644
 index 00000000..8cdf26c9
@@ -23970,10 +24418,10 @@ index 00000000..8cdf26c9
 +}
 diff --git a/esp32/main/cardis_health.c b/esp32/main/cardis_health.c
 new file mode 100644
-index 00000000..c3f12434
+index 00000000..8e01865a
 --- /dev/null
 +++ b/esp32/main/cardis_health.c
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,393 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -24020,13 +24468,6 @@ index 00000000..c3f12434
 +#define TAG "link.health"
 +#define KEY "health"          /* in CARDIS_WIRING_NS: it's the board's, so a new owner's setup leaves it */
 +#define CLOCK_SET 1700000000  /* any time before this is a clock nobody has set */
-+
-+/* Only a T8-C3 can read its supply: its cell's, where one is connected. */
-+#if CONFIG_MUSE_BOARD_LILYGO_T8_C3
-+#define MEASURES (cardis_config()->battery != 0)
-+#else
-+#define MEASURES false
-+#endif
 +
 +#if CONFIG_MUSE_UI_LANG_PT_BR
 +#define SAY(en, pt) pt
@@ -24112,7 +24553,7 @@ index 00000000..c3f12434
 +        return updated                               ? SAY("new firmware installed", "firmware novo instalado")
 +               : !planned                            ? SAY("restarted by the program", "reiniciada pelo próprio programa")
 +               : why == MUSE_RESTART_OTA             ? SAY("restarted to look for an update", "reinício para procurar atualização")
-+               : why == MUSE_RESTART_CONSOLE         ? SAY("restart asked for over the cable", "reinício pedido pelo cabo")
++               : why == MUSE_RESTART_CONSOLE         ? SAY("restart asked for, from the menu or over the cable", "reinício pedido pelo menu ou pelo cabo")
 +               : why == MUSE_RESTART_SETUP           ? SAY("restarted by its setup", "reinício da configuração")
 +                                                     : SAY("restarted by the program", "reiniciada pelo próprio programa");
 +    case ESP_RST_BROWNOUT:
@@ -24271,7 +24712,7 @@ index 00000000..c3f12434
 +    cJSON_AddNumberToObject(drawing, "min_free", reserve.min_free);
 +#endif
 +    cJSON *supply = cJSON_AddObjectToObject(health, "supply");
-+    cJSON_AddBoolToObject(supply, "voltage_measured", MEASURES);
++    cJSON_AddBoolToObject(supply, "voltage_measured", CARDIS_ON_CELL);
 +#if CONFIG_IDF_TARGET_ESP32C3 && CONFIG_ESP_BROWNOUT_DET_LVL == 7
 +    cJSON_AddNumberToObject(supply, "brownout_reset_below_mv", 2510);
 +#endif
@@ -24344,6 +24785,35 @@ index 00000000..c3f12434
 +    cJSON_AddNumberToObject(panel, "boots", s.boots);
 +    cJSON_AddNumberToObject(panel, "abnormal_resets", s.bad);
 +    number(panel, "previous_uptime_s", s_start.prev_up_s);
++}
++
++void cardis_health_text(char *out, size_t cap)
++{
++    uint32_t up = up_s() / 60;
++    size_t n = (size_t)snprintf(out, cap,
++                                SAY("Up %u h %02u min\nFree: %u KB\nThe least: %u KB",
++                                    "Ligada há %u h %02u min\nMemória livre: %u KB\nA menor: %u KB"),
++                                (unsigned)(up / 60), (unsigned)(up % 60),
++                                (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
++                                (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
++    if (!s_started || n >= cap) {
++        return;
++    }
++    bool cleared;
++    ch_saved_t s = counts(&cleared);
++    n += (size_t)snprintf(out + n, cap - n, SAY("\nStarts: %lu\nAfter a fault: %lu", "\nPartidas: %lu\nPor defeito: %lu"),
++                          (unsigned long)s.boots, (unsigned long)s.bad);
++    if (!s.bad_reason || n >= cap) {
++        return;
++    }
++    n += (size_t)snprintf(out + n, cap - n, SAY("\nThe last: %s", "\nO último: %s"),
++                          in_words((int)s.bad_reason, false, MUSE_RESTART_OTHER, false));
++    if (s.bad_at && n < cap) {
++        time_t at = (time_t)s.bad_at + cardis_config()->utc_min * 60;
++        struct tm t;
++        gmtime_r(&at, &t);
++        strftime(out + n, cap - n, SAY("\n%m/%d %H:%M", "\n%d/%m %H:%M"), &t);
++    }
 +}
 diff --git a/esp32/main/cardis_setup.c b/esp32/main/cardis_setup.c
 new file mode 100644
@@ -24715,10 +25185,10 @@ index 00000000..e3f61a90
 +</script></html>
 diff --git a/esp32/main/cardis_update.c b/esp32/main/cardis_update.c
 new file mode 100644
-index 00000000..5ae91f55
+index 00000000..6be54741
 --- /dev/null
 +++ b/esp32/main/cardis_update.c
-@@ -0,0 +1,513 @@
+@@ -0,0 +1,541 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -24805,7 +25275,7 @@ index 00000000..5ae91f55
 +static struct {
 +    char version[CU_VERSION_MAX], url[CU_URL_MAX];
 +    const char *problem;
-+    bool asked;   /* before the restart the check took (CARDIS_UPDATE_AT_START): the panel says how it ended */
++    bool asked;   /* before the restart it took (CARDIS_UPDATE_AT_START): the panel says how it ended */
 +} s_answer;
 +static atomic_bool s_answered;
 +
@@ -25011,7 +25481,7 @@ index 00000000..5ae91f55
 +    return status;
 +}
 +
-+static void check(void)
++static void look(void)
 +{
 +    static EXT_RAM_BSS_ATTR redirect_t r;
 +    static EXT_RAM_BSS_ATTR char url[CU_URL_MAX];
@@ -25047,13 +25517,39 @@ index 00000000..5ae91f55
 +        strcpy(url, r.location);   /* the repository's new name */
 +    }
 +    s_answer.problem = problem;
-+    atomic_store(&s_answered, true);
 +}
 +
 +#if CARDIS_UPDATE_AT_START
 +
++#define LOOK_FREE (40 * 1024)   /* it takes 27 KB, GitHub's longer certificates a few more */
++
++/* Somebody asked: the session ends for the few seconds it takes (app.h). By itself at night it restarts, as an install
++ * does, which also gives the heap a fresh start; so does this one where even now there's no room. */
++static void look_between_sessions(bool alone)
++{
++    unsigned room = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
++    s_answer.asked = false;
++    ESP_LOGI(TAG, "looking between sessions, %u bytes free", room);
++    if (alone && room < LOOK_FREE) {
++        ESP_LOGI(TAG, "that's too few: restarting to look");
++        keep_text(KEY_ASKED, "1");
++        muse_restart_soon(MUSE_RESTART_OTA);
++        return;
++    }
++    if (alone) {
++        cardis_wifi_awake();
++        look();
++    } else {
++        s_answer.problem = SAY("The gadget was busy. Try again.", "A placa estava ocupada. Tente de novo.");
++    }
++    atomic_store(&s_answered, true);
++}
++
 +static bool check_start(void)
 +{
++    if (s_state.want_check && app_between_sessions(look_between_sessions)) {
++        return true;
++    }
 +    ESP_LOGI(TAG, "restarting to look for an update");
 +    if (s_state.want_check) {
 +        keep_text(KEY_ASKED, "1");
@@ -25075,7 +25571,8 @@ index 00000000..5ae91f55
 +        keep_text(KEY_ASKED, NULL);
 +    }
 +    if (REPO[0] && (s_answer.asked || cardis_config()->update != CU_MODE_OFF)) {
-+        check();
++        look();
++        atomic_store(&s_answered, true);
 +    }
 +}
 +
@@ -25088,7 +25585,8 @@ index 00000000..5ae91f55
 +static void check_task(void *arg)
 +{
 +    (void)arg;
-+    check();
++    look();
++    atomic_store(&s_answered, true);
 +    vTaskDeleteWithCaps(NULL);
 +}
 +
@@ -27216,10 +27714,10 @@ index 00000000..18a09d98
 +    unittest.main()
 diff --git a/esp32/tests/test_ll_cardis_m.py b/esp32/tests/test_ll_cardis_m.py
 new file mode 100644
-index 00000000..acd51e69
+index 00000000..6d13a072
 --- /dev/null
 +++ b/esp32/tests/test_ll_cardis_m.py
-@@ -0,0 +1,601 @@
+@@ -0,0 +1,603 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -27436,6 +27934,7 @@ index 00000000..acd51e69
 +    DID("health %d%d%d", health != NULL, metrics != NULL, warnings != NULL);
 +}
 +int muse_settings_brightness(void) { return 60; }
++bool muse_state_asleep(void) { return false; }
 +muse_link_state_t muse_link_state(void) { return MUSE_LINK_ONLINE; }
 +const char *muse_link_state_name(muse_link_state_t s) { (void)s; return "online"; }
 +void muse_wifi_status(muse_wifi_status_t *out)
@@ -27681,6 +28180,7 @@ index 00000000..acd51e69
 +        self.assertEqual(status["boots"], 7)
 +        self.assertEqual(status["microphone"], "not_found")
 +        self.assertEqual(status["update"], "not_set_up")
++        self.assertIs(status["screens_on"], True)
 +
 +        bad = self.run_commands(
 +            "panel.show_text", 'panel.show_text {"text":""}', 'panel.show_text {"text":"x","screen":"left"}',
@@ -29454,10 +29954,10 @@ index 00000000..e819f968
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/README.md b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/README.md
 new file mode 100644
-index 00000000..79f8bdc5
+index 00000000..51117041
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/README.md
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,169 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -29582,7 +30082,8 @@ index 00000000..79f8bdc5
 +| 1 | avisa no display: segurar o botão instala, um toque deixa para depois (padrão) |
 +| 2 | instala sozinha entre 3h e 5h |
 +
-+Para procurar na hora, peça ao Muse ou mande `>update.check` no Monitor Serial.
++Para procurar na hora, use **Procurar atualização**, no menu do botão, peça ao Muse ou mande
++`>update.check` no Monitor Serial.
 +`>update.install` instala o que ele achou.
 +
 +Um sketch com outra assinatura não recebe essas versões: a placa recusa. Trocar
@@ -30034,10 +30535,10 @@ index 00000000..68c14a71
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
 new file mode 100644
-index 00000000..8961bee2
+index 00000000..93f517db
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
-@@ -0,0 +1,483 @@
+@@ -0,0 +1,506 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -30069,8 +30570,8 @@ index 00000000..8961bee2
 +displays, o CS do display 2, a força do Wi-Fi e o nome da placa.
 +
 +**Testado:** a compilação com o núcleo 4.0.0 e a instalação inteira no emulador de
-+ESP32-C3 da Espressif. As versões até a 1.8.0 já rodam em uma Super Mini real, com os
-+dois displays. O microfone só foi testado no emulador, que não tem rádio, displays nem
++ESP32-C3 da Espressif. As versões até a 1.8.3 já rodam em uma Super Mini real, com os
++dois displays, o avatar próprio e a atualização pela internet. O microfone só foi testado no emulador, que não tem rádio, displays nem
 +microfone de verdade: a nota de voz foi gravada, enviada e respondida lá, com um Muse de
 +teste no lugar do verdadeiro.
 +
@@ -30235,6 +30736,26 @@ index 00000000..8961bee2
 +Não segure o BOOT enquanto liga a placa: é assim que ela entra em modo de gravação.
 +Se acontecer, aperte RST.
 +
++## O menu
++
++Um toque no botão abre e desce, segurar escolhe. Só aparece o que tem efeito na sua placa.
++
++| Item | O que faz |
++| --- | --- |
++| Brilho | das duas telas, de 10% a 100% |
++| Girar as duas telas, o avatar ou o painel | vira 180 graus |
++| Procurar atualização | pergunta ao GitHub na hora, sem reiniciar. Embaixo do nome fica a versão atual, ou a nova que ela já achou |
++| Testar o microfone | ouve por 10 segundos e diz no display 2 se está captando, ou o que há de errado nos fios |
++| Ganho do mic | quanto a sua voz é ampliada. Só com o microfone achado |
++| Repouso automático e Bateria | só no T8-C3 com bateria. Na tomada, as telas só apagam pelo item Apagar a tela |
++| Tamanho do texto | das respostas do Muse |
++| Wi-Fi | desliga e liga |
++| Status | rede, sinal, memória, tempo ligada e versão |
++| Saúde da placa | tempo ligada, memória, quantas vezes ligou e quantas por defeito, com o motivo e a hora do último |
++| Refazer pareamento | esquece o Wi-Fi e o pareamento, e reinicia |
++| Apagar a tela | as duas ficam apagadas até um toque, mesmo que a placa se atualize de madrugada |
++| Reiniciar | o pareamento, o Wi-Fi e os ajustes continuam |
++
 +## Falar com o Muse
 +
 +Segure o botão, fale e solte. A resposta vem em texto no display 2, e o avatar continua no
@@ -30274,9 +30795,9 @@ index 00000000..8961bee2
 +1. Ligue a placa, espere "Pronto" no display 2 e abra o Monitor Serial, em 115200.
 +2. Mande `>panel?`. `microphone` tem de ser `ready`. Anote `free_internal`. Se vier
 +   `not_found`, vá ao passo 7: a placa só procura o microfone ao ligar.
-+3. Mande `>mic`. Por 10 segundos o display 2 mostra uma barra e o Monitor Serial, o nível.
++3. Mande `>mic`, ou escolha **Testar o microfone** no menu do botão. Por 10 segundos o display 2 mostra uma barra e o Monitor Serial, o nível.
 +   Fique 3 segundos em silêncio e depois fale a um palmo do módulo. No fim ele diz se está
-+   captando. Nada é gravado nem enviado.
++   captando, também no display 2. Nada é gravado nem enviado.
 +4. Segure o botão e espere "Ouvindo", que aparece em um terço de segundo: o que for dito
 +   antes não entra. O avatar passa a ouvir, e o display 2 mostra os segundos e a barra. Diga
 +   "oi, me diga as horas" e solte.
@@ -30445,21 +30966,22 @@ index 00000000..8961bee2
 +
 +### Teste de estabilidade
 +
-+Perto de uma vez por hora a placa renova a credencial com o Muse. Era ali que ela reiniciava
-+até a 1.8.0, com um texto no display 2.
++De tempos em tempos a placa renova a credencial com o Muse, sem hora certa. Era ali que ela
++podia reiniciar até a 1.8.1, com um texto no display 2. Na 1.8.0 houve quedas com 1 hora e com
++quase 5 horas ligada, então um teste curto não prova nada.
 +
 +1. Antes de começar, copie a resposta de `>health?`, ou peça ao Muse a de `device.health`. Não
 +   zere a contagem.
-+2. Deixe a placa ligada, com um texto longo no painel, por pelo menos 5 horas e meia. Uma noite
-+   inteira é melhor.
-+3. Olhe o display 2 por volta de 1h02, 2h03 e 3h05 depois de ligar. O normal é "Conectando",
-+   com um arco laranja girando, por alguns segundos, e depois "Pronto", com o texto no lugar. A
-+   tela apagar, ou o aviso de defeito aparecer, não é normal.
++2. Deixe a placa ligada, com um texto longo no painel, por pelo menos 24 horas. Dois
++   dias é melhor.
++3. Se você vir "Conectando" no display 2, com um arco laranja girando, por alguns segundos, e
++   depois "Pronto", com o texto no lugar, é a renovação, e é normal. A tela apagar, ou o aviso
++   de defeito aparecer, não é.
 +4. No fim, copie a resposta de novo e compare:
 +
 +| Campo | Deve |
 +| --- | --- |
-+| `uptime_seconds` | passar de 19800, que são 5 horas e meia |
++| `uptime_seconds` | passar de 86400, que são 24 horas |
 +| `resets.by_kind.panic` e `resets.abnormal` | ficar iguais aos do começo |
 +| `resets.boots` | ficar igual ao do começo |
 +| `heap_free_internal` | voltar ao valor do começo, com até 2000 de diferença |
@@ -30481,9 +31003,11 @@ index 00000000..8961bee2
 +| 1 | avisa no display: segurar o botão instala, um toque deixa para depois (padrão) |
 +| 2 | instala sozinha entre 3h e 5h |
 +
-+- Ela procura cada vez que liga, e uma vez por dia de madrugada. A memória não chega
-+  para procurar com a conversa aberta, então de madrugada, ou quando você pede, ela
-+  reinicia para isso e volta em meio minuto.
++- Ela procura cada vez que liga, e uma vez por dia de madrugada, quando reinicia para isso e
++  volta em meio minuto.
++- Para procurar na hora, use **Procurar atualização**, no menu do botão, ou peça ao Muse. Ela
++  não reinicia: só sai da conversa por uns segundos, porque a memória não chega para as duas
++  conexões, e volta com a resposta.
 +- O arquivo é baixado, conferido e só então aberto por cima da versão atual. Baixar
 +  leva perto de um minuto, e abrir uns 20 segundos, com "Não desligue" na tela.
 +- Um arquivo com defeito, de outra placa ou com outra assinatura é recusado, e a
@@ -30656,10 +31180,10 @@ index 00000000..6322df7b
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
 new file mode 100644
-index 00000000..e1004a2a
+index 00000000..c0f9c658
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,274 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -30836,6 +31360,26 @@ index 00000000..e1004a2a
 +Não segure o BOOT enquanto liga a placa: é assim que ela entra em modo de gravação.
 +Se acontecer, aperte RST.
 +
++## O menu
++
++Um toque no botão abre e desce, segurar escolhe. Só aparece o que tem efeito na sua placa.
++
++| Item | O que faz |
++| --- | --- |
++| Brilho | das duas telas, de 10% a 100% |
++| Girar as duas telas, o avatar ou o painel | vira 180 graus |
++| Procurar atualização | pergunta ao GitHub na hora, sem reiniciar. Embaixo do nome fica a versão atual, ou a nova que ela já achou |
++| Testar o microfone | ouve por 10 segundos e diz no display 2 se está captando, ou o que há de errado nos fios |
++| Ganho do mic | quanto a sua voz é ampliada. Só com o microfone achado |
++| Repouso automático e Bateria | só no T8-C3 com bateria. Na tomada, as telas só apagam pelo item Apagar a tela |
++| Tamanho do texto | das respostas do Muse |
++| Wi-Fi | desliga e liga |
++| Status | rede, sinal, memória, tempo ligada e versão |
++| Saúde da placa | tempo ligada, memória, quantas vezes ligou e quantas por defeito, com o motivo e a hora do último |
++| Refazer pareamento | esquece o Wi-Fi e o pareamento, e reinicia |
++| Apagar a tela | as duas ficam apagadas até um toque, mesmo que a placa se atualize de madrugada |
++| Reiniciar | o pareamento, o Wi-Fi e os ajustes continuam |
++
 +## O seu avatar
 +
 +A placa pode trocar o personagem original pelo avatar que você usa no app Muse, com
@@ -30866,9 +31410,11 @@ index 00000000..e1004a2a
 +| 1 | avisa no display: segurar o botão instala, um toque deixa para depois (padrão) |
 +| 2 | instala sozinha entre 3h e 5h |
 +
-+- Ela procura cada vez que liga, e uma vez por dia de madrugada. A memória não chega
-+  para procurar com a conversa aberta, então de madrugada, ou quando você pede, ela
-+  reinicia para isso e volta em meio minuto.
++- Ela procura cada vez que liga, e uma vez por dia de madrugada, quando reinicia para isso e
++  volta em meio minuto.
++- Para procurar na hora, use **Procurar atualização**, no menu do botão, ou peça ao Muse. Ela
++  não reinicia: só sai da conversa por uns segundos, porque a memória não chega para as duas
++  conexões, e volta com a resposta.
 +- O arquivo é baixado, conferido e só então aberto por cima da versão atual. Baixar
 +  leva perto de um minuto, e abrir uns 20 segundos, com "Não desligue" na tela.
 +- Um arquivo com defeito, de outra placa ou com outra assinatura é recusado, e a

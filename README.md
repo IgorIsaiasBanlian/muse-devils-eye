@@ -302,7 +302,25 @@ São até 15 segundos por vez, e a tela conta os últimos cinco. Sem o microfone
 | Pergunta do Muse | passa para a próxima opção | responde com a opção marcada |
 | "Nova versão" | deixa para depois | instala |
 
-![O menu aberto em quatro itens: Brilho, Girar as duas telas, Tamanho do texto e Refazer pareamento](imagens/menu.png)
+![O menu em quatro momentos: Brilho, Procurar atualização, Testar o microfone e a página Saúde da placa](imagens/menu.png)
+
+O menu mostra só o que faz efeito na sua placa:
+
+| Item | O que faz |
+| --- | --- |
+| **Brilho** | das duas telas |
+| **Girar** as duas telas, o avatar ou o painel | vira 180 graus |
+| **Procurar atualização** | pergunta na hora, sem reiniciar a placa |
+| **Testar o microfone** | ouve por 10 segundos e diz se está captando, ou qual fio conferir |
+| **Ganho do mic** | quanto a sua voz é ampliada. Só com o microfone ligado |
+| **Tamanho do texto** | das respostas do Muse |
+| **Wi-Fi** | desliga e liga |
+| **Status** e **Saúde da placa** | rede, memória, tempo ligada, e quantas vezes ela reiniciou por defeito |
+| **Refazer pareamento** | para trocar de rede, de celular ou de conta |
+| **Apagar a tela** | as duas, até você tocar no botão |
+| **Reiniciar** | sem perder nenhum ajuste |
+
+No T8-C3 com bateria aparecem ainda **Repouso automático** e **Bateria**.
 
 > [!NOTE]
 > Na Super Mini e no T8-C3, não segure o BOOT **enquanto liga a placa**: ela entra em modo de gravação e a tela fica apagada. Se acontecer, aperte RST.
@@ -319,7 +337,7 @@ Fale do seu jeito, por voz ou pelo app. Alguns exemplos:
 | "Gire as telas" ou "gire só o painel" | vira 180 graus |
 | "Faça uma cara feliz" | o avatar comemora |
 | "Como está a saúde da placa?" | ele conta há quanto tempo ela está ligada e se algo falhou |
-| "Procure uma atualização" | a placa procura agora, sem esperar a madrugada |
+| "Procure uma atualização" | a placa procura agora, e volta em segundos com a resposta |
 
 ### Montou de cabeça para baixo?
 
@@ -346,7 +364,7 @@ O avatar continua lá depois de desligar e de atualizar. Trocou de avatar no app
 
 ## Versões novas, sem cabo
 
-A placa procura uma versão nova quando liga e uma vez por dia. Achou? Ela avisa e espera você.
+A placa procura uma versão nova quando liga e uma vez por dia. Achou? Ela avisa e espera você. Não quer esperar? Escolha **Procurar atualização** no menu do botão.
 
 ![Três momentos: o aviso de nova versão, a porcentagem do download e a confirmação de que atualizou](imagens/atualizar.png)
 
@@ -356,7 +374,7 @@ Prefere que ela se atualize sozinha de madrugada, ou nunca? Mude `ATUALIZACAO`, 
 
 | Valor | O que a placa faz |
 | --- | --- |
-| `0` | só procura quando você pedir |
+| `0` | só procura quando você pedir, no menu ou ao Muse |
 | `1` | avisa e espera o botão. É o padrão |
 | `2` | instala sozinha, entre 3h e 5h |
 
@@ -399,9 +417,9 @@ Prefere que ela se atualize sozinha de madrugada, ou nunca? Mude `ATUALIZACAO`, 
 
 | Sinal | O que fazer |
 | --- | --- |
-| Segurar o botão não grava | A placa procura o microfone **ao ligar**: tire da energia e ligue de novo. Depois mande `>mic` no Monitor Serial, em 115200: ele diz se está captando ou qual fio está errado |
+| Segurar o botão não grava | A placa procura o microfone **ao ligar**: tire da energia e ligue de novo. Depois escolha **Testar o microfone** no menu: ela diz se está captando, ou qual fio conferir |
 | "A tensão caiu", ou reinícios | Troque o cabo ou o carregador por um de 1 A ou mais |
-| Reiniciou sozinha | Pergunte ao Muse "como está a saúde da placa?": ela anota o motivo |
+| Reiniciou sozinha | Veja **Saúde da placa**, no menu do botão: ela anota o motivo e a hora |
 
 Mudou um ajuste no `.ino`? Grave de novo: o pareamento, o Wi-Fi e o avatar continuam. Para começar do zero, ponha `APAGAR_TUDO = true`, grave uma vez e volte para `false`.
 
@@ -430,7 +448,7 @@ Sim. O avatar, o painel, os pedidos pelo app, o menu e as atualizações funcion
 <details>
 <summary><b>Ele responde em voz alta?</b></summary>
 <br>
-Não. Nestas placas não sobram pinos para um alto-falante, então as respostas chegam escritas. O menu ainda mostra Volume e Alto-falante, que vêm do SDK do Muse e aqui não têm efeito.
+Não. Nestas placas não sobram pinos para um alto-falante, então as respostas chegam escritas.
 </details>
 
 <details>
