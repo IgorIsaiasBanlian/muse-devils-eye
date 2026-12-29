@@ -14,7 +14,7 @@ if [ -n "$ultima" ] && { [ "$ultima" = "$versao" ] || [ "$(printf '%s\n%s\n' "$u
     exit 1
 fi
 if [ "${TEM_CHAVE:-false}" != true ]; then
-    echo "::error::falta o segredo CHAVE_DE_ASSINATURA. Crie em Settings, Secrets and variables, Actions (README, passo 4)"
+    echo "::error::falta o segredo CHAVE_DE_ASSINATURA. Crie em Settings, Secrets and variables, Actions (PUBLICAR.md, passo 4)"
     exit 1
 fi
 echo "Versão $versao, depois de ${ultima:-nenhuma}"

@@ -19,7 +19,7 @@ fi
 publica=$(openssl rsa -in "$privada" -pubout -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)
 # A chave de desenvolvimento do SDK é pública (esp32/cmake/signing_key.cmake): com ela qualquer um assinaria.
 if [ "$publica" = ad81bb60d2b0428e64da51fbe748c33053bc16ff7191c5078acc75ed95adc66b ]; then
-    echo "::error::essa é a chave de desenvolvimento do SDK, que é pública. Gere uma só sua (README, passo 3)"
+    echo "::error::essa é a chave de desenvolvimento do SDK, que é pública. Gere uma só sua (PUBLICAR.md, passo 3)"
     exit 1
 fi
 if [ -s "${CHAVE_ANTERIOR:-}" ] && [ "$(cat "$CHAVE_ANTERIOR")" != "$publica" ] && [ "${TROCAR_CHAVE:-false}" != true ]; then

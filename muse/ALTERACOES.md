@@ -14,7 +14,7 @@ de uma opção de configuração. Nas outras placas do SDK essas opções ficam 
 | `main/noise_control.cpp` | o comando novo na lista que o Muse recebe | `MUSE_LL_CARDIS_M_COMMANDS` |
 | `tools/muse/devils_eye_arduino/` | o instalador desenha as telas na posição escolhida | |
 
-## Desde a 1.8.1, para a queda de hora em hora
+## Desde a 1.8.1, para os reinícios sozinhos
 
 | Arquivo | Mudança | Opção |
 | --- | --- | --- |

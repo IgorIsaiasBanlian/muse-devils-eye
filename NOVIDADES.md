@@ -6,7 +6,7 @@
 
 Da 1.8.2, se você ainda não a instalou:
 
-- **A placa não reinicia mais sozinha de hora em hora.** Isso acontecia nas ESP32-C3 com um texto no display 2: ao renovar a credencial com o Muse, a memória acabava por um instante, bem na hora de desenhar.
+- **Corrigida a causa dos reinícios sozinhos.** Eles aconteciam nas ESP32-C3 com um texto no display 2: ao renovar a credencial com o Muse, a memória acabava por um instante, bem na hora de desenhar.
 - **A renovação ocupa menos memória.** A sessão antiga é encerrada antes de a nova conexão abrir, e o display 2 mostra "Conectando" por uns segundos, como antes.
 - **O desenho tem memória própria.** Mesmo que o resto da placa fique sem nenhuma, os textos, o anel e o menu continuam. As telas são as mesmas, sem nenhuma mudança visual.
 - **O registro de saúde explica melhor uma queda:** `cause` diz de onde ela veio, `heap_min_at` diz a hora em que a memória ficou mais baixa, e `drawing_reserve` diz se o desenho precisou da memória própria.
