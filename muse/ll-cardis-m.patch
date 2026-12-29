@@ -565,7 +565,7 @@ index ae4da805..39cf729c 100644
  
  # A generated sdkconfig from before keeps lwIP's 1440-byte MSS, whose uploads
 diff --git a/esp32/components/muse/CMakeLists.txt b/esp32/components/muse/CMakeLists.txt
-index ceedfc77..27c80a88 100644
+index ceedfc77..7363c2d3 100644
 --- a/esp32/components/muse/CMakeLists.txt
 +++ b/esp32/components/muse/CMakeLists.txt
 @@ -153,6 +153,14 @@ if(CONFIG_MUSE_ENABLED)
@@ -597,7 +597,7 @@ index ceedfc77..27c80a88 100644
      if(CONFIG_MUSE_BOARD_WAVESHARE_S3_175C OR CONFIG_MUSE_BOARD_WAVESHARE_S3_175)
          # One driver: the 1.75 differs only in pins (its BSP's) and its PWR key.
          list(APPEND srcs "boards/board_waveshare_s3_175c.c" "boards/muse_lcd_bands.c")
-@@ -290,6 +305,17 @@ if(CONFIG_MUSE_ENABLED)
+@@ -290,6 +305,18 @@ if(CONFIG_MUSE_ENABLED)
          list(APPEND srcs "boards/board_m5stack_stackchan.c" "boards/stackchan_moves.c")
      elseif(CONFIG_MUSE_BOARD_M5STACK_CORE2)
          list(APPEND srcs "boards/board_m5stack_core2.c")
@@ -605,6 +605,7 @@ index ceedfc77..27c80a88 100644
 +        list(APPEND srcs "boards/board_ll_cardis_m.c" "boards/ll_cardis_m/cardis_ui.c"
 +                         "boards/ll_cardis_m/cardis_commands.c" "boards/ll_cardis_m/cardis_config.c"
 +                         "boards/ll_cardis_m/cardis_health_core.c" "boards/ll_cardis_m/cardis_update_core.c"
++                         "boards/ll_cardis_m/cardis_theme.c" "boards/ll_cardis_m/cardis_theme_core.c"
 +                         "boards/ll_cardis_m/cardis_voice.c")
 +        if(CONFIG_MUSE_LL_CARDIS_M_VOICE)
 +            list(APPEND srcs "boards/ll_cardis_m/cardis_audio.c")
@@ -616,7 +617,7 @@ index ceedfc77..27c80a88 100644
          list(APPEND srcs "boards/board_fnk0104b.c")
      elseif(CONFIG_MUSE_BOARD_GUITION_JC3248W535)
 diff --git a/esp32/components/muse/Kconfig b/esp32/components/muse/Kconfig
-index 9679161b..26cc31fb 100644
+index 9679161b..96d99970 100644
 --- a/esp32/components/muse/Kconfig
 +++ b/esp32/components/muse/Kconfig
 @@ -44,6 +44,21 @@ menu "Muse"
@@ -665,7 +666,7 @@ index 9679161b..26cc31fb 100644
          default "fnk0104b" if MUSE_BOARD_FNK0104B
          default "guition_jc3248w535" if MUSE_BOARD_GUITION_JC3248W535
          default "waveshare_s3_lcd7" if MUSE_BOARD_WAVESHARE_S3_LCD7
-@@ -573,6 +598,287 @@ menu "Muse"
+@@ -573,6 +598,288 @@ menu "Muse"
              the photo isn't kept once it has gone up. Another camera board
              adds its capture to muse_photo_note.c and to this dependency.
  
@@ -943,7 +944,8 @@ index 9679161b..26cc31fb 100644
 +        depends on !MUSE_WASM_APPS
 +        default y
 +        help
-+            Registers panel.show_text, panel.set_brightness, panel.status,
++            Registers panel.show_text, panel.set_brightness,
++            panel.set_rotation, panel.set_theme, panel.status,
 +            avatar.set_expression, avatar.set_source (with avatar sync) and,
 +            with a strip, strip.set with Muse. Not beside WebAssembly apps (app.*), whose commands
 +            leave link.register no room.
@@ -953,7 +955,7 @@ index 9679161b..26cc31fb 100644
      config MUSE_STACKCHAN_COMMANDS
          bool "Muse moves Stack-Chan's head and lights its LEDs"
          depends on MUSE_BOARD_M5STACK_STACKCHAN && !MUSE_WASM_APPS
-@@ -736,6 +1042,18 @@ menu "Muse"
+@@ -736,6 +1043,18 @@ menu "Muse"
                  latest-reply page.
      endchoice
  
@@ -974,10 +976,10 @@ index 9679161b..26cc31fb 100644
          depends on MUSE_BOARD_GUITION_JC3248W535
 diff --git a/esp32/components/muse/boards/board_ll_cardis_m.c b/esp32/components/muse/boards/board_ll_cardis_m.c
 new file mode 100644
-index 00000000..138b6114
+index 00000000..624cd41b
 --- /dev/null
 +++ b/esp32/components/muse/boards/board_ll_cardis_m.c
-@@ -0,0 +1,764 @@
+@@ -0,0 +1,763 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -1047,7 +1049,6 @@ index 00000000..138b6114
 +#include "ll_cardis_m/cardis_setup.h"
 +#include "ll_cardis_m/cardis_strip.h"
 +#include "ll_cardis_m/cardis_ui.h"
-+#include "ll_cardis_m/cardis_update_core.h"
 +#include "ll_cardis_m/cardis_voice.h"
 +#include "ll_cardis_m/ll_cardis_m.h"
 +#include "muse_adapter_draw.h"
@@ -1383,7 +1384,7 @@ index 00000000..138b6114
 +    if (s_side.disp) {
 +        s_board.caption_aside = cardis_ui_caption;
 +    }
-+    if (CONFIG_MUSE_LL_CARDIS_M_SNTP_SERVER[0] && (s_side.disp || cardis_config()->update == CU_MODE_NIGHT)) {
++    if (CONFIG_MUSE_LL_CARDIS_M_SNTP_SERVER[0] && (s_side.disp || CONFIG_MUSE_LL_CARDIS_M_UPDATE_REPO[0])) {
 +        lv_timer_create(clock_start, 1000, NULL);
 +    }
 +    const char *notice = restart_notice();
@@ -2333,10 +2334,10 @@ index 00000000..df62ca61
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c b/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c
 new file mode 100644
-index 00000000..4b3348da
+index 00000000..46ade26c
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c
-@@ -0,0 +1,549 @@
+@@ -0,0 +1,630 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2374,6 +2375,7 @@ index 00000000..4b3348da
 +#include "cardis_health.h"
 +#include "cardis_setup.h"
 +#include "cardis_strip.h"
++#include "cardis_theme.h"
 +#include "cardis_ui.h"
 +#include "cardis_update.h"
 +#include "cardis_voice.h"
@@ -2571,6 +2573,67 @@ index 00000000..4b3348da
 +    return result;
 +}
 +
++/* The theme, and each of its colours. */
++static void add_theme(cJSON *p, const ct_theme_t *t)
++{
++    cJSON_AddStringToObject(p, "theme", ct_theme_name(ct_match(t)));
++    for (int i = 0; i < CT_PARTS; i++) {
++        char rgb[8] = "auto";
++        if (t->rgb[i] != CT_AUTO) {
++            snprintf(rgb, sizeof(rgb), "%06X", (unsigned)t->rgb[i] & 0xFFFFFF);
++        }
++        cJSON_AddStringToObject(p, ct_part_name((ct_part_t)i), rgb);
++    }
++}
++
++/* The panel's colours: a ready-made theme, some colours over it or over today's, or both. */
++static cJSON *set_theme(const cJSON *params)
++{
++    char detail[160];
++    const char *name = text_of(params, "theme");
++    bool any = name != NULL;
++    ct_theme_t t;
++    cardis_theme_get(&t);
++    if (name) {
++        int which = ct_find(name);
++        if (which == CT_OWN) {
++            return failed("invalid_params", "theme is " CT_THEMES);
++        }
++        t = *ct_theme(which);
++    }
++    for (int i = 0; i < CT_PARTS; i++) {
++        const cJSON *v = params ? cJSON_GetObjectItemCaseSensitive(params, ct_part_name((ct_part_t)i)) : NULL;
++        if (!v || cJSON_IsNull(v)) {
++            continue;
++        }
++        if (!cJSON_IsString(v) || !v->valuestring || !ct_parse((ct_part_t)i, v->valuestring, &t.rgb[i])) {
++            snprintf(detail, sizeof(detail), "%s is six hex digits, RRGGBB, or default", ct_part_name((ct_part_t)i));
++            return failed("invalid_params", detail);
++        }
++        any = true;
++    }
++    if (!any) {
++        return failed("missing_param", "theme, or one of background, ring, text, secondary, accent, clock, wifi and icons");
++    }
++    float contrast;
++    ct_part_t part = ct_unreadable(&t, &contrast);
++    if (part != CT_PARTS) {
++        snprintf(detail, sizeof(detail), "nothing changed: %s %06X can't be read on background %06X (contrast %.1f, at least %.0f). "
++                 "Send both", ct_part_name(part), (unsigned)t.rgb[part], (unsigned)t.rgb[CT_BACKGROUND], (double)contrast,
++                 (double)CT_CONTRAST);
++        return failed("invalid_params", detail);
++    }
++    if (cardis_mirrored()) {
++        return failed("unavailable", "both displays show the avatar: there's no panel");
++    }
++    if (!cardis_theme_set(&t)) {
++        return failed("unavailable", "the theme couldn't be saved");
++    }
++    cJSON *payload, *result = done(&payload);
++    add_theme(payload, &t);
++    return result;
++}
++
 +/* The update's state: phase, the running version, one found, and how far an install is. */
 +static void add_update(cJSON *p)
 +{
@@ -2590,8 +2653,8 @@ index 00000000..4b3348da
 +    }
 +    if (u.found[0]) {
 +        cJSON_AddStringToObject(p, "update_version", u.found);
-+        cJSON_AddStringToObject(p, "update_installs", MODES[u.mode]);
 +    }
++    cJSON_AddStringToObject(p, "update_installs", MODES[u.mode]);
 +    if (u.phase == CU_INSTALLING && u.percent >= 0) {
 +        cJSON_AddNumberToObject(p, "update_percent", u.percent);
 +    }
@@ -2667,6 +2730,11 @@ index 00000000..4b3348da
 +    cJSON_AddStringToObject(p, "version", esp_app_get_description()->version);
 +    cJSON_AddNumberToObject(p, "brightness", muse_settings_brightness());
 +    add_rotation(cJSON_AddObjectToObject(p, "rotation"));
++    if (!cardis_mirrored()) {
++        ct_theme_t t;
++        cardis_theme_get(&t);
++        add_theme(cJSON_AddObjectToObject(p, "panel_theme"), &t);
++    }
 +    cJSON_AddBoolToObject(p, "screens_on", !muse_state_asleep());
 +    cJSON_AddBoolToObject(p, "voice", cardis_voice_ready());
 +    cardis_voice_add(p);
@@ -2737,6 +2805,7 @@ index 00000000..4b3348da
 +        { "panel.show_text", show_text },
 +        { "panel.set_brightness", set_brightness },
 +        { "panel.set_rotation", set_rotation },
++        { "panel.set_theme", set_theme },
 +        { "panel.status", status },
 +        { "avatar.set_expression", set_expression },
 +        { "update.check", update_check },
@@ -2856,6 +2925,19 @@ index 00000000..4b3348da
 +        cJSON_AddNumberToObject(params, "degrees", degrees);
 +        cJSON_AddStringToObject(params, "screen", screen);
 +        result = cardis_command("panel.set_rotation", params);
++    } else if (!strncmp(line, "panel.theme=", 12)) {
++        /* panel.theme=NAME, or PART:RRGGBB[,PART:RRGGBB...] */
++        char parts[160], *left = NULL;
++        word = "panel.theme";
++        strlcpy(parts, line + 12, sizeof(parts));
++        for (char *part = strtok_r(parts, ",", &left); part; part = strtok_r(NULL, ",", &left)) {
++            char *rgb = strchr(part, ':');
++            if (rgb) {
++                *rgb++ = '\0';
++            }
++            cJSON_AddStringToObject(params, rgb ? part : "theme", rgb ? rgb : part);
++        }
++        result = cardis_command("panel.set_theme", params);
 +    } else if (!strncmp(line, "panel.text=", 11)) {
 +        word = "panel.text";
 +        cJSON_AddStringToObject(params, "text", line + 11);
@@ -2888,10 +2970,10 @@ index 00000000..4b3348da
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_config.c b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
 new file mode 100644
-index 00000000..078defb9
+index 00000000..964ac062
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,349 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2989,6 +3071,10 @@ index 00000000..078defb9
 +};
 +
 +static cardis_config_t s_config;
++
++/* The menu's choice of "update", with the installer's it was made over: update << 2 | choice. */
++#define UPDATE_MENU "upd_menu"
++static int16_t s_sketch_update = CONFIG_MUSE_LL_CARDIS_M_UPDATE_MODE;
 +
 +/* The names in NVS, and what each may be. Pins are looked at together (cardis_pins_ok); only these may be left out. */
 +static const struct {
@@ -3127,6 +3213,11 @@ index 00000000..078defb9
 +        changed += *FIELDS[i].to != v;
 +        *FIELDS[i].to = (int16_t)v;
 +    }
++    s_sketch_update = s_config.update;
++    int32_t menu;
++    if (nvs_get_i32(h, UPDATE_MENU, &menu) == ESP_OK && menu >> 2 == s_sketch_update && (menu & 3) <= 2) {
++        s_config.update = (int16_t)(menu & 3);
++    }
 +    nvs_close(h);
 +#if CONFIG_MUSE_BOARD_LL_CARDIS_M
 +    if (move_old_pins()) {
@@ -3187,6 +3278,20 @@ index 00000000..078defb9
 +    }
 +    bool ok = nvs_set_i32(h, "mirrored", on) == ESP_OK && nvs_commit(h) == ESP_OK;
 +    nvs_close(h);
++    return ok;
++}
++
++bool cardis_set_update_mode(int mode)
++{
++    nvs_handle_t h;
++    if (nvs_open(CARDIS_WIRING_NS, NVS_READWRITE, &h) != ESP_OK) {
++        return false;
++    }
++    bool ok = nvs_set_i32(h, UPDATE_MENU, s_sketch_update << 2 | mode) == ESP_OK && nvs_commit(h) == ESP_OK;
++    nvs_close(h);
++    if (ok) {
++        s_config.update = (int16_t)mode;
++    }
 +    return ok;
 +}
 +
@@ -4122,12 +4227,399 @@ index 00000000..e4c67eb9
 +#ifdef __cplusplus
 +}
 +#endif
+diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_theme.c b/esp32/components/muse/boards/ll_cardis_m/cardis_theme.c
+new file mode 100644
+index 00000000..d71fa7ab
+--- /dev/null
++++ b/esp32/components/muse/boards/ll_cardis_m/cardis_theme.c
+@@ -0,0 +1,144 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "cardis_theme.h"
++
++#include <string.h>
++
++#include "esp_log.h"
++#include "freertos/FreeRTOS.h"
++#include "nvs.h"
++#include "sdkconfig.h"
++
++#include "ll_cardis_m.h"
++
++#if CONFIG_MUSE_UI_LANG_PT_BR
++#define T(en, pt) pt
++#else
++#define T(en, pt) en
++#endif
++
++static const char *TAG = "cardis_theme";
++
++#define KEY "theme"   /* in CARDIS_WIRING_NS: it's the board's, as its rotation is, so updates and a new owner leave it */
++#define LAYOUT 1
++
++typedef struct {
++    int8_t layout, which;   /* CT_OWN: own */
++    bool has_own;           /* a ready-made one chosen after it leaves it there to go back to */
++    ct_theme_t own;
++} kept_t;
++
++static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
++static kept_t s_kept;
++static unsigned s_at;   /* 0: not read yet */
++
++static void read_kept(void)
++{
++    kept_t k = { 0 };
++    size_t n = sizeof(k);
++    float contrast;
++    nvs_handle_t h;
++    bool ok = false;
++    if (nvs_open(CARDIS_WIRING_NS, NVS_READONLY, &h) == ESP_OK) {
++        ok = nvs_get_blob(h, KEY, &k, &n) == ESP_OK && n == sizeof(k) && k.layout == LAYOUT && k.which >= CT_OWN &&
++             k.which < ct_count() && (k.which != CT_OWN || k.has_own) &&
++             (!k.has_own || ct_unreadable(&k.own, &contrast) == CT_PARTS);
++        nvs_close(h);
++    }
++    if (!ok) {
++        k = (kept_t){ .layout = LAYOUT };
++    }
++    portENTER_CRITICAL(&s_mux);
++    if (!s_at) {
++        s_kept = k;
++        s_at = 1;
++    }
++    portEXIT_CRITICAL(&s_mux);
++}
++
++static kept_t kept(void)
++{
++    if (!cardis_theme_at()) {
++        read_kept();
++    }
++    portENTER_CRITICAL(&s_mux);
++    kept_t k = s_kept;
++    portEXIT_CRITICAL(&s_mux);
++    return k;
++}
++
++static bool keep(const kept_t *k)
++{
++    nvs_handle_t h;
++    if (nvs_open(CARDIS_WIRING_NS, NVS_READWRITE, &h) != ESP_OK) {
++        return false;
++    }
++    esp_err_t err = nvs_set_blob(h, KEY, k, sizeof(*k));
++    err = err == ESP_OK ? nvs_commit(h) : err;
++    nvs_close(h);
++    if (err != ESP_OK) {
++        ESP_LOGW(TAG, "the theme wasn't saved (%s)", esp_err_to_name(err));
++        return false;
++    }
++    portENTER_CRITICAL(&s_mux);
++    s_kept = *k;
++    s_at++;
++    portEXIT_CRITICAL(&s_mux);
++    return true;
++}
++
++unsigned cardis_theme_at(void)
++{
++    portENTER_CRITICAL(&s_mux);
++    unsigned at = s_at;
++    portEXIT_CRITICAL(&s_mux);
++    return at;
++}
++
++void cardis_theme_get(ct_theme_t *out)
++{
++    kept_t k = kept();
++    *out = k.which == CT_OWN ? k.own : *ct_theme(k.which);
++}
++
++const char *cardis_theme_says(void)
++{
++    static const char *const SAYS[] = {
++        T("Default", "Padrão"), T("Purple", "Roxo"), T("Green", "Verde"),
++        T("Red", "Vermelho"),   T("Amber", "Âmbar"), T("Black and white", "Preto e branco"),
++    };
++    kept_t k = kept();
++    return k.which == CT_OWN ? T("Your own", "As suas cores") : SAYS[k.which];
++}
++
++bool cardis_theme_set(const ct_theme_t *t)
++{
++    kept_t k = kept();
++    k.which = (int8_t)ct_match(t);
++    if (k.which == CT_OWN) {
++        k.own = *t;
++        k.has_own = true;
++    }
++    return keep(&k);
++}
++
++bool cardis_theme_next(void)
++{
++    kept_t k = kept();
++    k.which = k.which == CT_OWN ? 0 : k.which + 1 < ct_count() ? k.which + 1 : k.has_own ? CT_OWN : 0;
++    return keep(&k);
++}
+diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_theme.h b/esp32/components/muse/boards/ll_cardis_m/cardis_theme.h
+new file mode 100644
+index 00000000..5ce68820
+--- /dev/null
++++ b/esp32/components/muse/boards/ll_cardis_m/cardis_theme.h
+@@ -0,0 +1,75 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/*
++ * The information panel's colours (panel.set_theme): a few ready-made themes, or the owner's own. A page over the
++ * avatar's display keeps the first theme's, and a QR code is always black on white.
++ */
++typedef enum {
++    CT_BACKGROUND, CT_RING /* at rest */, CT_TEXT, CT_SECONDARY, CT_ACCENT, CT_CLOCK, CT_WIFI, CT_ICONS, CT_PARTS
++} ct_part_t;
++
++/* A part that has no colour of its own: the accent goes by the state, the Wi-Fi symbol by the signal, icons by the text. */
++#define CT_AUTO (-1)
++
++typedef struct {
++    int32_t rgb[CT_PARTS];   /* 0xRRGGBB, or CT_AUTO for the last ones */
++} ct_theme_t;
++
++#define CT_THEMES "default, purple, green, red, amber or mono"
++#define CT_OWN (-1)              /* no ready-made one */
++#define CT_CONTRAST 3.f          /* text against the background, as WCAG measures it: less can't be read at this size */
++
++/* ---- cardis_theme_core.c --------------------------------------------------- */
++
++const char *ct_part_name(ct_part_t part);
++/* The ready-made themes, 0 (the first, default) to ct_count() - 1. */
++int ct_count(void);
++const ct_theme_t *ct_theme(int which);
++const char *ct_theme_name(int which);   /* CT_OWN: "custom" */
++int ct_find(const char *name);          /* CT_OWN: none has it */
++int ct_match(const ct_theme_t *t);      /* which one t is, or CT_OWN */
++/* "RRGGBB", with or without a "#" before it, or "default": the first theme's. */
++bool ct_parse(ct_part_t part, const char *text, int32_t *out);
++float ct_contrast(uint32_t a, uint32_t b);   /* 1 to 21 */
++/* rgb, as much lighter or darker as it takes to be read on the background. */
++uint32_t ct_readable(uint32_t rgb, uint32_t background);
++/* The first part that couldn't be read on t's background, and its contrast; CT_PARTS: none. */
++ct_part_t ct_unreadable(const ct_theme_t *t, float *contrast);
++
++/* ---- cardis_theme.c -------------------------------------------------------- */
++
++/* From any task. The number changes with every change of theme. */
++unsigned cardis_theme_at(void);
++void cardis_theme_get(ct_theme_t *out);
++const char *cardis_theme_says(void);   /* its name for the menu */
++/* At once, and kept. False: it couldn't be saved, and nothing changed. */
++bool cardis_theme_set(const ct_theme_t *t);
++/* The next ready-made one, and the owner's own after the last, where there is one. */
++bool cardis_theme_next(void);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_theme_core.c b/esp32/components/muse/boards/ll_cardis_m/cardis_theme_core.c
+new file mode 100644
+index 00000000..b2e14015
+--- /dev/null
++++ b/esp32/components/muse/boards/ll_cardis_m/cardis_theme_core.c
+@@ -0,0 +1,150 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "cardis_theme.h"
++
++#include <math.h>
++#include <string.h>
++
++static const char *const PARTS[CT_PARTS] = {
++    [CT_BACKGROUND] = "background", [CT_RING] = "ring",   [CT_TEXT] = "text", [CT_SECONDARY] = "secondary",
++    [CT_ACCENT] = "accent",         [CT_CLOCK] = "clock", [CT_WIFI] = "wifi", [CT_ICONS] = "icons",
++};
++
++/* What's kept of a ready-made theme is its place here (cardis_theme.c): new ones go at the end. */
++static const struct {
++    const char *name;
++    ct_theme_t t;
++} THEMES[] = {
++    /*            background ring      text      secondary accent    clock     wifi      icons */
++    { "default", { { 0x000000, 0x1D1833, 0xF2EFFF, 0x8B84A8, CT_AUTO, 0xF2EFFF, CT_AUTO, CT_AUTO } } },
++    { "purple", { { 0x0C0418, 0x6A2FB5, 0xF6EEFF, 0xB093D6, 0xC58BFF, 0xD9B3FF, CT_AUTO, 0xE0A6FF } } },
++    { "green", { { 0x00100A, 0x0F7A4A, 0xE9FFF2, 0x7FBF9C, 0x4FE39A, 0x9BF5C4, CT_AUTO, 0x7CF0AE } } },
++    { "red", { { 0x140404, 0xA32020, 0xFFF0EE, 0xD09A94, 0xFF7A6B, 0xFFB3A8, CT_AUTO, 0xFF9A7A } } },
++    { "amber", { { 0x120A00, 0xA86400, 0xFFF3DC, 0xCFA765, 0xFFB534, 0xFFD27A, CT_AUTO, 0xFFC861 } } },
++    { "mono", { { 0x000000, 0x5A5A5A, 0xFFFFFF, 0xA0A0A0, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, CT_AUTO } } },
++};
++#define COUNT ((int)(sizeof(THEMES) / sizeof(THEMES[0])))
++
++const char *ct_part_name(ct_part_t part)
++{
++    return PARTS[part];
++}
++
++int ct_count(void)
++{
++    return COUNT;
++}
++
++const ct_theme_t *ct_theme(int which)
++{
++    return &THEMES[which].t;
++}
++
++const char *ct_theme_name(int which)
++{
++    return which == CT_OWN ? "custom" : THEMES[which].name;
++}
++
++int ct_find(const char *name)
++{
++    for (int i = 0; i < COUNT; i++) {
++        if (!strcmp(name, THEMES[i].name)) {
++            return i;
++        }
++    }
++    return CT_OWN;
++}
++
++int ct_match(const ct_theme_t *t)
++{
++    for (int i = 0; i < COUNT; i++) {
++        if (!memcmp(t, &THEMES[i].t, sizeof(*t))) {
++            return i;
++        }
++    }
++    return CT_OWN;
++}
++
++bool ct_parse(ct_part_t part, const char *text, int32_t *out)
++{
++    if (!strcmp(text, THEMES[0].name)) {
++        *out = THEMES[0].t.rgb[part];
++        return true;
++    }
++    text += *text == '#';
++    int32_t rgb = 0;
++    for (int i = 0; i < 6; i++) {
++        char c = text[i];
++        int digit = c >= '0' && c <= '9'   ? c - '0'
++                    : c >= 'a' && c <= 'f' ? c - 'a' + 10
++                    : c >= 'A' && c <= 'F' ? c - 'A' + 10
++                                           : -1;
++        if (digit < 0) {
++            return false;
++        }
++        rgb = rgb << 4 | digit;
++    }
++    if (text[6]) {
++        return false;
++    }
++    *out = rgb;
++    return true;
++}
++
++static float luminance(uint32_t rgb)
++{
++    static const float WEIGHTS[] = { 0.0722f, 0.7152f, 0.2126f };
++    float sum = 0;
++    for (int i = 0; i < 3; i++) {
++        float v = (float)(rgb >> (8 * i) & 0xFF) / 255.f;
++        sum += WEIGHTS[i] * (v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f));
++    }
++    return sum;
++}
++
++float ct_contrast(uint32_t a, uint32_t b)
++{
++    float x = luminance(a) + 0.05f, y = luminance(b) + 0.05f;
++    return x > y ? x / y : y / x;
++}
++
++uint32_t ct_readable(uint32_t rgb, uint32_t background)
++{
++    /* Black or white, whichever stands out more: one of the two always does, by 4.5 at least. */
++    uint32_t to = ct_contrast(0xFFFFFF, background) >= ct_contrast(0, background) ? 0xFF : 0;
++    for (int step = 0; step <= 8; step++) {
++        uint32_t mixed = 0;
++        for (int shift = 0; shift < 24; shift += 8) {
++            mixed |= ((rgb >> shift & 0xFF) * (uint32_t)(8 - step) + to * (uint32_t)step) / 8 << shift;
++        }
++        if (step == 8 || ct_contrast(mixed, background) >= CT_CONTRAST) {
++            return mixed;
++        }
++    }
++    return rgb;
++}
++
++ct_part_t ct_unreadable(const ct_theme_t *t, float *contrast)
++{
++    for (int i = CT_TEXT; i < CT_PARTS; i++) {   /* the ring may well be as dark as the background */
++        *contrast = t->rgb[i] < 0 ? CT_CONTRAST : ct_contrast((uint32_t)t->rgb[i], (uint32_t)t->rgb[CT_BACKGROUND]);
++        if (*contrast < CT_CONTRAST) {
++            return (ct_part_t)i;
++        }
++    }
++    return CT_PARTS;
++}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
 new file mode 100644
-index 00000000..3ead4151
+index 00000000..2ea8d976
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
-@@ -0,0 +1,1478 @@
+@@ -0,0 +1,1572 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -4149,6 +4641,7 @@ index 00000000..3ead4151
 +#include <assert.h>
 +#include <math.h>
 +#include <stdio.h>
++#include <stdlib.h>
 +#include <string.h>
 +#include <time.h>
 +
@@ -4162,6 +4655,7 @@ index 00000000..3ead4151
 +
 +#include "cardis_health.h"
 +#include "cardis_setup.h"
++#include "cardis_theme.h"
 +#include "cardis_update.h"
 +#include "cardis_voice.h"
 +#include "ll_cardis_m.h"
@@ -4203,9 +4697,7 @@ index 00000000..3ead4151
 +#define RING_RANGE 360
 +#define METER_W 130
 +
-+#define COLOR_TEXT 0xF2EFFF
-+#define COLOR_DIM 0x8B84A8
-+#define COLOR_RING 0x1D1833
++/* What these say is the same in every theme (cardis_theme.h). */
 +#define COLOR_GOOD 0x5CE08A
 +#define COLOR_FAIR 0xFFB45C
 +#define COLOR_BAD 0xFF5C5C
@@ -4237,6 +4729,7 @@ index 00000000..3ead4151
 +    lv_obj_t *box, *title, *big, *view, *body, *sub, *rgb, *qr, *meter, *fill;
 +    bool up;
 +    uint32_t shown;       /* a hash of what it shows, so an unchanged page draws nothing */
++    unsigned painted;     /* s_theme_at then */
 +} sheet_t;
 +
 +typedef struct {
@@ -4267,6 +4760,8 @@ index 00000000..3ead4151
 +static bool s_panel_on;
 +static sheet_t s_panel, s_over;      /* the panel's page, and one over the avatar */
 +static lv_obj_t *s_wifi_lbl, *s_head_lbl, *s_foot_lbl, *s_ring;
++static ct_theme_t s_theme;           /* the panel's */
++static unsigned s_theme_at;
 +
 +static EXT_RAM_BSS_ATTR char s_text[CARDIS_TEXT_MAX + 1];
 +static EXT_RAM_BSS_ATTR char s_caption[MUSE_CAPTION_MAX];
@@ -4479,6 +4974,7 @@ index 00000000..3ead4151
 +        { "panel.show_text", T("New text", "Novo texto") },
 +        { "panel.set_brightness", T("Brightness", "Novo brilho") },
 +        { "panel.set_rotation", T("Turning around", "Girando telas") },
++        { "panel.set_theme", T("New colours", "Novas cores") },
 +        { "panel.status", T("Reading status", "Lendo o estado") },
 +        { "avatar.set_expression", T("New look", "Nova expressão") },
 +        { "avatar.set_source", T("New avatar", "Novo avatar") },
@@ -4558,12 +5054,25 @@ index 00000000..3ead4151
 +    return o;
 +}
 +
-+static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t rgb, int width, int y)
++/* A part of the page's theme: a page over the avatar keeps the usual colours. */
++static uint32_t colour(const sheet_t *s, ct_part_t part, uint32_t otherwise)
++{
++    int32_t rgb = (s == &s_over ? ct_theme(0) : &s_theme)->rgb[part];
++    return rgb == CT_AUTO ? otherwise : (uint32_t)rgb;
++}
++
++/* The theme's accent, or the state's own. What warns stays what it is, as light or dark as it takes to be read. */
++static uint32_t accent(const sheet_t *s, uint32_t rgb)
++{
++    bool warns = rgb == COLOR_GOOD || rgb == COLOR_FAIR || rgb == COLOR_BAD;
++    return ct_readable(warns ? rgb : colour(s, CT_ACCENT, rgb), colour(s, CT_BACKGROUND, 0));
++}
++
++static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, int width, int y)
 +{
 +    lv_obj_t *l = lv_label_create(parent);
 +    lv_label_set_text(l, "");
 +    lv_obj_set_style_text_font(l, muse_lang_montserrat(font), 0);
-+    lv_obj_set_style_text_color(l, lv_color_hex(rgb), 0);
 +    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
 +    lv_obj_set_width(l, width);
 +    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
@@ -4582,13 +5091,12 @@ index 00000000..3ead4151
 +{
 +    s->box = plain(parent);
 +    lv_obj_set_size(s->box, RES, RES);
-+    lv_obj_set_style_bg_color(s->box, lv_color_black(), 0);
 +    lv_obj_set_style_bg_opa(s->box, LV_OPA_COVER, 0);
-+    s->title = label(s->box, &lv_font_montserrat_16, COLOR_TEXT, 150, 32);
++    s->title = label(s->box, &lv_font_montserrat_16, 150, 32);
 +    lv_obj_set_height(s->title, 20);
-+    s->big = label(s->box, &muse_font_clock_48, COLOR_TEXT, 200, 66);
++    s->big = label(s->box, &muse_font_clock_48, 200, 66);
 +    lv_label_set_long_mode(s->big, LV_LABEL_LONG_MODE_CLIP);
-+    s->sub = label(s->box, &lv_font_montserrat_14, COLOR_DIM, PAGE_W, 0);
++    s->sub = label(s->box, &lv_font_montserrat_14, PAGE_W, 0);
 +    lv_label_set_long_mode(s->sub, LV_LABEL_LONG_MODE_WRAP);
 +    lv_obj_set_style_text_line_space(s->sub, LINE_SPACE, 0);
 +    s->view = plain(s->box);
@@ -4596,7 +5104,6 @@ index 00000000..3ead4151
 +    lv_obj_set_width(s->body, PAGE_W);
 +    lv_label_set_long_mode(s->body, LV_LABEL_LONG_MODE_WRAP);
 +    lv_obj_set_style_text_line_space(s->body, LINE_SPACE, 0);
-+    lv_obj_set_style_text_color(s->body, lv_color_hex(COLOR_TEXT), 0);
 +    s->rgb = plain(s->box);
 +    lv_obj_set_size(s->rgb, 120, 24);
 +    lv_obj_align(s->rgb, LV_ALIGN_TOP_MID, 0, 150);
@@ -4611,7 +5118,6 @@ index 00000000..3ead4151
 +    lv_obj_set_size(s->meter, METER_W, 10);
 +    lv_obj_align(s->meter, LV_ALIGN_TOP_MID, 0, 168);
 +    lv_obj_set_style_radius(s->meter, 5, 0);
-+    lv_obj_set_style_bg_color(s->meter, lv_color_hex(COLOR_RING), 0);
 +    lv_obj_set_style_bg_opa(s->meter, LV_OPA_COVER, 0);
 +    s->fill = plain(s->meter);
 +    lv_obj_set_size(s->fill, 0, 10);
@@ -4627,7 +5133,7 @@ index 00000000..3ead4151
 +    if (p->meter) {
 +        int w = (int)(s_level * METER_W);
 +        lv_obj_set_width(s->fill, w < 10 ? 10 : w);
-+        lv_obj_set_style_bg_color(s->fill, lv_color_hex(s_level > 0.95f ? COLOR_FAIR : COLOR_GOOD), 0);
++        lv_obj_set_style_bg_color(s->fill, lv_color_hex(accent(s, s_level > 0.95f ? COLOR_FAIR : COLOR_GOOD)), 0);
 +    }
 +}
 +
@@ -4684,11 +5190,80 @@ index 00000000..3ead4151
 +    muse_text_to_caption(s, cap);
 +}
 +
++/* text with its signs (weather, arrows, Muse's own) in a colour, as LVGL's labels take it: "`RRGGBB signs`". The caller
++ * frees it. NULL: none in it, or no memory for them. */
++static char *mark_signs(const char *text, uint32_t rgb)
++{
++    enum { SIGNS_FROM = 0x2190, AROUND = 9 };
++    size_t signs = 0;
++    for (const char *c = text; *c; c++) {
++        signs += (uint8_t)*c >= 0xE2;   /* at least */
++    }
++    char *marked = signs ? malloc(strlen(text) + signs * AROUND + 1) : NULL;
++    if (!marked) {
++        return NULL;
++    }
++    char *to = marked;
++    bool any = false, in = false;
++    for (const uint8_t *c = (const uint8_t *)text; *c;) {
++        size_t n = *c < 0x80 ? 1 : *c < 0xE0 ? 2 : *c < 0xF0 ? 3 : 4;
++        n = strnlen((const char *)c, n);
++        bool sign = n == 4 || (n == 3 && ((c[0] & 0x0F) << 12 | (c[1] & 0x3F) << 6 | (c[2] & 0x3F)) >= SIGNS_FROM);
++        if (sign && !in) {
++            to += sprintf(to, "%c%06X ", LV_TXT_COLOR_CMD[0], (unsigned)rgb);
++            any = true;
++        } else if (!sign && in) {
++            *to++ = LV_TXT_COLOR_CMD[0];
++        }
++        in = sign;
++        memcpy(to, c, n);
++        *to = *to == LV_TXT_COLOR_CMD[0] ? '\'' : *to;
++        to += n;
++        c += n;
++    }
++    if (in) {
++        *to++ = LV_TXT_COLOR_CMD[0];
++    }
++    *to = '\0';
++    if (!any) {
++        free(marked);
++        return NULL;
++    }
++    return marked;
++}
++
++static void body_text(sheet_t *s, const char *text)
++{
++    uint32_t rgb = colour(s, CT_TEXT, 0), icons = colour(s, CT_ICONS, rgb);
++    char *marked = icons != rgb ? mark_signs(text, icons) : NULL;
++    lv_obj_set_style_text_color(s->body, lv_color_hex(rgb), 0);
++    lv_label_set_recolor(s->body, marked != NULL);
++    lv_label_set_text(s->body, marked ? marked : text);
++    free(marked);
++}
++
++/* The page in its theme's colours, where it stands. A QR code's is black on white in all of them. */
++static void sheet_paint(sheet_t *s, const page_t *p)
++{
++    s->painted = s_theme_at;
++    lv_obj_set_style_bg_color(s->box, p->qr ? lv_color_white() : lv_color_hex(colour(s, CT_BACKGROUND, 0)), 0);
++    lv_obj_set_style_text_color(s->title, lv_color_hex(p->qr ? p->accent : accent(s, p->accent)), 0);
++    lv_obj_set_style_text_color(s->big, lv_color_hex(colour(s, CT_CLOCK, 0)), 0);
++    lv_obj_set_style_text_color(s->sub, lv_color_hex(p->qr ? 0 : colour(s, CT_SECONDARY, 0)), 0);
++    lv_obj_set_style_bg_color(s->meter, lv_color_hex(colour(s, CT_RING, 0)), 0);
++    if (p->body) {
++        body_text(s, p->body);
++    }
++}
++
 +static void sheet_show(sheet_t *s, const page_t *p)
 +{
 +    uint32_t h = hash(hash(hash(hash(2166136261u ^ p->accent ^ (uint32_t)p->kind, p->title), p->big), p->body), p->sub);
 +    h = hash(h, p->qr);
 +    if (s->up && h == s->shown) {
++        if (s->painted != s_theme_at) {
++            sheet_paint(s, p);   /* a text on its way up goes on from there */
++        }
 +        return;
 +    }
 +    s->up = true;
@@ -4705,11 +5280,8 @@ index 00000000..3ead4151
 +            ESP_LOGE(TAG, "no memory for the QR code");
 +        }
 +    }
-+    lv_obj_set_style_bg_color(s->box, p->qr ? lv_color_white() : lv_color_black(), 0);
-+    lv_obj_set_style_text_color(s->sub, lv_color_hex(p->qr ? 0 : COLOR_DIM), 0);
 +    lv_obj_set_y(s->title, p->qr ? 21 : 32);
 +    say(s->title, p->title ? p->title : "");
-+    lv_obj_set_style_text_color(s->title, lv_color_hex(p->accent), 0);
 +    say(s->big, p->big ? p->big : "");
 +    int top = PAGE_TOP, bottom = PAGE_TOP + PAGE_H;
 +    if (p->sub) {
@@ -4727,7 +5299,6 @@ index 00000000..3ead4151
 +        const lv_font_t *font = pick_font(p->body, height, p->kind);
 +        lv_obj_set_style_text_font(s->body, font, 0);
 +        lv_obj_set_style_text_align(s->body, p->kind == BODY_LIST ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_CENTER, 0);
-+        lv_label_set_text(s->body, p->body);
 +        lv_point_t size;
 +        lv_text_get_size(&size, p->body, font, 0, LINE_SPACE, PAGE_W, LV_TEXT_FLAG_NONE);
 +        int over = size.y - height;
@@ -4748,6 +5319,7 @@ index 00000000..3ead4151
 +            lv_anim_start(&a);
 +        }
 +    }
++    sheet_paint(s, p);
 +    lv_obj_remove_flag(s->box, LV_OBJ_FLAG_HIDDEN);
 +}
 +
@@ -5176,12 +5748,20 @@ index 00000000..3ead4151
 +static void draw_frame(uint32_t now, const state_t *st, const page_t *p, const command_t *command)
 +{
 +    static uint32_t wifi_rgb, ring_rgb;
++    static unsigned painted;
 +    static int angle = -1, value = -1;
-+    bool on = s_wifi.state == MUSE_WIFI_CONNECTED, bare = s_setup.phase != CARDIS_SETUP_OFF;
-+    uint32_t rgb = !on ? COLOR_DIM : s_wifi.rssi >= -62 ? COLOR_GOOD : s_wifi.rssi >= -74 ? COLOR_FAIR : COLOR_BAD;
-+    if (rgb != wifi_rgb) {
++    bool on = s_wifi.state == MUSE_WIFI_CONNECTED, bare = s_setup.phase != CARDIS_SETUP_OFF, anew = painted != s_theme_at;
++    if (anew) {
++        painted = s_theme_at;
++        lv_obj_set_style_text_color(s_head_lbl, lv_color_hex(colour(&s_panel, CT_CLOCK, 0)), 0);
++        lv_obj_set_style_text_color(s_foot_lbl, lv_color_hex(colour(&s_panel, CT_SECONDARY, 0)), 0);
++        lv_obj_set_style_arc_color(s_ring, lv_color_hex(colour(&s_panel, CT_RING, 0)), LV_PART_MAIN);
++    }
++    uint32_t rgb = !on ? 0 : s_wifi.rssi >= -62 ? COLOR_GOOD : s_wifi.rssi >= -74 ? COLOR_FAIR : COLOR_BAD;
++    if (rgb != wifi_rgb || anew) {
 +        wifi_rgb = rgb;
-+        lv_obj_set_style_text_color(s_wifi_lbl, lv_color_hex(rgb), 0);
++        lv_obj_set_style_text_color(s_wifi_lbl, lv_color_hex(on ? colour(&s_panel, CT_WIFI, accent(&s_panel, rgb))
++                                                               : colour(&s_panel, CT_SECONDARY, 0)), 0);
 +    }
 +    say(s_wifi_lbl, bare ? "" : on ? LV_SYMBOL_WIFI : LV_SYMBOL_CLOSE);
 +    lv_obj_set_flag(s_ring, LV_OBJ_FLAG_HIDDEN, p->qr != NULL);
@@ -5193,7 +5773,7 @@ index 00000000..3ead4151
 +    } else if (on) {
 +        snprintf(head, sizeof(head), "%d dBm", s_wifi.rssi);
 +    }
-+    say(s_head_lbl, head);
++    say(s_head_lbl, p->qr ? "" : head);   /* a code's page is white to its edge, whatever the theme */
 +
 +    char foot[64] = "";
 +    if (command->used && p->body != s_doing) {
@@ -5206,9 +5786,9 @@ index 00000000..3ead4151
 +    }
 +    say(s_foot_lbl, foot);
 +
-+    if (st->rgb != ring_rgb) {
++    if (st->rgb != ring_rgb || anew) {
 +        ring_rgb = st->rgb;
-+        lv_obj_set_style_arc_color(s_ring, lv_color_hex(st->rgb), LV_PART_INDICATOR);
++        lv_obj_set_style_arc_color(s_ring, lv_color_hex(accent(&s_panel, st->rgb)), LV_PART_INDICATOR);
 +    }
 +    if (st->spin) {
 +        int a = (int)(now / 10 % 360);
@@ -5386,6 +5966,11 @@ index 00000000..3ead4151
 +    options_keys();
 +    state_t st = state_now(&command);
 +    if (s_panel_on) {
++        unsigned theme_at = cardis_theme_at();
++        if (theme_at != s_theme_at) {
++            s_theme_at = theme_at;
++            cardis_theme_get(&s_theme);
++        }
 +        page_t p = { .title = st.word, .accent = st.rgb };
 +        if (!asked_page(CARDIS_PANEL, now, &p)) {
 +            p = (page_t){ .title = st.word, .accent = st.rgb };
@@ -5417,7 +6002,9 @@ index 00000000..3ead4151
 +static void panel_build(lv_display_t *panel)
 +{
 +    lv_obj_t *screen = lv_display_get_screen_active(panel);
-+    lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
++    cardis_theme_get(&s_theme);
++    s_theme_at = cardis_theme_at();
++    lv_obj_set_style_bg_color(screen, lv_color_hex(colour(&s_panel, CT_BACKGROUND, 0)), 0);   /* until the first page */
 +    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
 +    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
 +    sheet_build(&s_panel, screen);
@@ -5426,9 +6013,9 @@ index 00000000..3ead4151
 +    lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
 +    lv_obj_set_style_pad_column(head, 6, 0);
 +    lv_obj_align(head, LV_ALIGN_TOP_MID, 0, 13);
-+    s_wifi_lbl = label(head, &lv_font_montserrat_14, COLOR_DIM, LV_SIZE_CONTENT, 0);
-+    s_head_lbl = label(head, &lv_font_montserrat_14, COLOR_TEXT, LV_SIZE_CONTENT, 0);
-+    s_foot_lbl = label(screen, &lv_font_montserrat_14, COLOR_DIM, 148, 202);
++    s_wifi_lbl = label(head, &lv_font_montserrat_14, LV_SIZE_CONTENT, 0);
++    s_head_lbl = label(head, &lv_font_montserrat_14, LV_SIZE_CONTENT, 0);
++    s_foot_lbl = label(screen, &lv_font_montserrat_14, 148, 202);
 +    lv_obj_set_height(s_foot_lbl, 17);
 +    s_ring = lv_arc_create(screen);
 +    lv_obj_set_size(s_ring, RES - 4, RES - 4);
@@ -5440,7 +6027,6 @@ index 00000000..3ead4151
 +    lv_obj_remove_flag(s_ring, LV_OBJ_FLAG_CLICKABLE);
 +    lv_obj_set_style_arc_width(s_ring, RING_W, LV_PART_MAIN);
 +    lv_obj_set_style_arc_width(s_ring, RING_W, LV_PART_INDICATOR);
-+    lv_obj_set_style_arc_color(s_ring, lv_color_hex(COLOR_RING), LV_PART_MAIN);
 +}
 +
 +void cardis_ui_start(lv_display_t *main, lv_display_t *panel, const char *notice)
@@ -6565,10 +7151,10 @@ index 00000000..c0e4dd04
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
 new file mode 100644
-index 00000000..ca5e2286
+index 00000000..b673512f
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,202 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -6701,6 +7287,9 @@ index 00000000..ca5e2286
 +    int16_t update;                    /* cu_mode_t (cardis_update_core.h) */
 +} cardis_config_t;
 +const cardis_config_t *cardis_config(void);
++/* What updates do by themselves (cu_mode_t), from the gadget's menu: in cardis_config()->update at once, and kept. The
++ * sketch's own setting wins again once it's another than it was then. */
++bool cardis_set_update_mode(int mode);
 +/* Every pin is free on the board, none is in it twice, and an amplifier has all of its own. */
 +bool cardis_pins_ok(const cardis_config_t *c);
 +
@@ -21174,10 +21763,10 @@ index ea16b5c3..ef712db1 100644
  /* Asks for a hands-free call now (MUSE_PTT_CALL of the current epoch: a device's own wake word, say), from any task,
   * and wakes the screen and a resting voice task for it. False, asking nothing, in a build without live calls, if the
 diff --git a/esp32/components/muse/muse_lang.c b/esp32/components/muse/muse_lang.c
-index 9eb67456..967bf2e2 100644
+index 9eb67456..7be668a8 100644
 --- a/esp32/components/muse/muse_lang.c
 +++ b/esp32/components/muse/muse_lang.c
-@@ -323,9 +323,24 @@ static const muse_lang_entry_t MENU[] = {
+@@ -323,9 +323,29 @@ static const muse_lang_entry_t MENU[] = {
      { "Volume", "Volume" },
      { "Speaker", "Alto-falante" },
      { "Brightness", "Brilho" },
@@ -21187,6 +21776,11 @@ index 9eb67456..967bf2e2 100644
 +    { "Turn the panel", "Girar o painel" },
 +    { "Look for an update", "Procurar atualização" },
 +    { "New: %s", "Nova: %s" },
++    { "Panel colours", "Cores do painel" },
++    { "New version", "Versão nova" },
++    { "Tell me", "Avisar" },
++    { "Install at night", "Instalar de madrugada" },
++    { "Only when I ask", "Só quando eu pedir" },
 +    { "Look", "Procurar" },
 +    { "Test the microphone", "Testar o microfone" },
 +    { "Test", "Testar" },
@@ -21202,7 +21796,7 @@ index 9eb67456..967bf2e2 100644
      { "Phone setup", "Config. pelo celular" },
      { "Status", "Status" },
      { "Battery", "Bateria" },
-@@ -346,6 +361,9 @@ static const muse_lang_entry_t MENU[] = {
+@@ -346,6 +366,9 @@ static const muse_lang_entry_t MENU[] = {
      { "Esc Cancel", "Esc Cancelar" },
      { LV_SYMBOL_DOWN " Down", LV_SYMBOL_DOWN " Descer" },
      { "Down " LV_SYMBOL_RIGHT, "Descer " LV_SYMBOL_RIGHT },
@@ -21212,7 +21806,7 @@ index 9eb67456..967bf2e2 100644
      /* Values */
      { "On", "Ligado" },
      { "Off", "Desligado" },
-@@ -556,9 +574,13 @@ const char *muse_lang_menu(const char *en)
+@@ -556,9 +579,13 @@ const char *muse_lang_menu(const char *en)
  /* LVGL's Montserrat has ASCII and its symbols; fonts/muse_font_vi_<px>.c has
   * Montserrat's Vietnamese letters at the same size and baseline, and
   * fonts/muse_font_pt_<px>.c its Portuguese ones (with 16 px for the touch
@@ -21375,10 +21969,10 @@ index 00000000..601f7114
 +
 +void muse_lv_reserve_stats(muse_lv_reserve_t *out);
 diff --git a/esp32/components/muse/muse_menu.c b/esp32/components/muse/muse_menu.c
-index 61b2b656..b33dd764 100644
+index 61b2b656..5f0a97e8 100644
 --- a/esp32/components/muse/muse_menu.c
 +++ b/esp32/components/muse/muse_menu.c
-@@ -48,6 +48,19 @@
+@@ -48,6 +48,20 @@
  #if CONFIG_MUSE_APP_VIEW
  #include "muse_app_view.h"
  #endif
@@ -21390,6 +21984,7 @@ index 61b2b656..b33dd764 100644
 +#endif
 +#if CONFIG_MUSE_CARDIS
 +#include "boards/ll_cardis_m/cardis_health.h"
++#include "boards/ll_cardis_m/cardis_theme.h"
 +#include "boards/ll_cardis_m/cardis_ui.h"
 +#include "boards/ll_cardis_m/cardis_update.h"
 +#include "boards/ll_cardis_m/cardis_voice.h"
@@ -21398,7 +21993,7 @@ index 61b2b656..b33dd764 100644
  
  static const char *TAG = "muse_menu";
  
-@@ -65,6 +78,14 @@ static const char *TAG = "muse_menu";
+@@ -65,6 +79,14 @@ static const char *TAG = "muse_menu";
  #define FONT_COMPACT (&lv_font_montserrat_14)
  #endif
  
@@ -21413,7 +22008,7 @@ index 61b2b656..b33dd764 100644
  #define IDLE_CLOSE_S 30.0f      /* back to the face if left alone */
  #define REFRESH_S 0.25f
  
-@@ -77,6 +98,13 @@ typedef enum {
+@@ -77,6 +99,15 @@ typedef enum {
      ITEM_VOLUME,
      ITEM_SPEAKER,
      ITEM_BRIGHTNESS,
@@ -21421,13 +22016,15 @@ index 61b2b656..b33dd764 100644
 +    ITEM_TURN,
 +    ITEM_TURN_MAIN,
 +    ITEM_TURN_PANEL,
++    ITEM_THEME,
 +    ITEM_UPDATE,
++    ITEM_UPDATE_MODE,
 +    ITEM_MIC_TEST,
 +#endif
      ITEM_MIC,
  #if CONFIG_MUSE_WAKEWORD_ENABLE
      ITEM_WAKE,
-@@ -84,6 +112,9 @@ typedef enum {
+@@ -84,6 +115,9 @@ typedef enum {
      ITEM_SLEEP,
  #if CONFIG_MUSE_SMALL_FULL_REPLY
      ITEM_TEXT,
@@ -21437,7 +22034,7 @@ index 61b2b656..b33dd764 100644
  #endif
      ITEM_PHONE,
      ITEM_WIFI,
-@@ -98,9 +129,15 @@ typedef enum {
+@@ -98,9 +132,15 @@ typedef enum {
      ITEM_APPS,
  #endif
      ITEM_INFO,
@@ -21453,7 +22050,7 @@ index 61b2b656..b33dd764 100644
      ITEM_POWER,
      ITEM_CLOSE,
      ITEM_COUNT,
-@@ -110,6 +147,15 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
+@@ -110,6 +150,17 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
      [ITEM_VOLUME] = "Volume",
      [ITEM_SPEAKER] = "Speaker",
      [ITEM_BRIGHTNESS] = "Brightness",
@@ -21461,7 +22058,9 @@ index 61b2b656..b33dd764 100644
 +    [ITEM_TURN] = "Turn both displays",
 +    [ITEM_TURN_MAIN] = "Turn the avatar",
 +    [ITEM_TURN_PANEL] = "Turn the panel",
++    [ITEM_THEME] = "Panel colours",
 +    [ITEM_UPDATE] = "Look for an update",
++    [ITEM_UPDATE_MODE] = "New version",
 +    [ITEM_MIC_TEST] = "Test the microphone",
 +    [ITEM_HEALTH] = "Health",
 +    [ITEM_RESTART] = "Restart",
@@ -21469,7 +22068,7 @@ index 61b2b656..b33dd764 100644
      [ITEM_MIC] = "Mic gain",
  #if CONFIG_MUSE_WAKEWORD_ENABLE
      [ITEM_WAKE] = "Wake word",
-@@ -117,6 +163,9 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
+@@ -117,6 +168,9 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
      [ITEM_SLEEP] = "Auto-sleep",
  #if CONFIG_MUSE_SMALL_FULL_REPLY
      [ITEM_TEXT] = "Text size",
@@ -21479,7 +22078,7 @@ index 61b2b656..b33dd764 100644
  #endif
      [ITEM_PHONE] = "Phone setup",
      [ITEM_WIFI] = "Wi-Fi",
-@@ -143,6 +192,15 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
+@@ -143,6 +197,17 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
      [ITEM_VOLUME] = "Change",
      [ITEM_SPEAKER] = "Toggle",
      [ITEM_BRIGHTNESS] = "Change",
@@ -21487,7 +22086,9 @@ index 61b2b656..b33dd764 100644
 +    [ITEM_TURN] = "Change",
 +    [ITEM_TURN_MAIN] = "Change",
 +    [ITEM_TURN_PANEL] = "Change",
++    [ITEM_THEME] = "Change",
 +    [ITEM_UPDATE] = "Look",
++    [ITEM_UPDATE_MODE] = "Change",
 +    [ITEM_MIC_TEST] = "Test",
 +    [ITEM_HEALTH] = "Open",
 +    [ITEM_RESTART] = "Select",
@@ -21495,7 +22096,7 @@ index 61b2b656..b33dd764 100644
      [ITEM_MIC] = "Change",
  #if CONFIG_MUSE_WAKEWORD_ENABLE
      [ITEM_WAKE] = "Toggle",
-@@ -150,6 +208,9 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
+@@ -150,6 +215,9 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
      [ITEM_SLEEP] = "Change",
  #if CONFIG_MUSE_SMALL_FULL_REPLY
      [ITEM_TEXT] = "Change",
@@ -21505,7 +22106,7 @@ index 61b2b656..b33dd764 100644
  #endif
      [ITEM_PHONE] = "Toggle",
      [ITEM_WIFI] = "Toggle",
-@@ -189,6 +250,10 @@ typedef enum {
+@@ -189,6 +257,10 @@ typedef enum {
      VIEW_BATTERY,
      VIEW_POWER,
      VIEW_RESET,
@@ -21516,7 +22117,7 @@ index 61b2b656..b33dd764 100644
  } view_t;
  
  static QueueHandle_t s_keys;
-@@ -207,6 +272,11 @@ static lv_obj_t *s_root;
+@@ -207,6 +279,11 @@ static lv_obj_t *s_root;
  static lv_obj_t *s_title;
  static lv_obj_t *s_list;
  static lv_obj_t *s_rows[ITEM_COUNT];
@@ -21528,7 +22129,7 @@ index 61b2b656..b33dd764 100644
  static lv_obj_t *s_values[ITEM_COUNT];
  static lv_obj_t *s_page;        /* status and power-off confirmation text */
  static lv_obj_t *s_page_box;    /* s_page's window, which scrolls a page that runs past it */
-@@ -230,8 +300,17 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color,
+@@ -230,8 +307,17 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color,
  static void set_text(lv_obj_t *l, const char *text)
  {
      text = muse_lang_menu(text);
@@ -21547,7 +22148,7 @@ index 61b2b656..b33dd764 100644
              const lv_font_t *font = muse_lang_label_font(text, s_fine);
              lv_obj_set_style_text_font(l, font, 0);
              if (l == s_title) {
-@@ -276,7 +355,14 @@ static void page_hint(void)
+@@ -276,7 +362,14 @@ static void page_hint(void)
          return;
      }
      lv_obj_update_layout(s_page_box);
@@ -21562,7 +22163,7 @@ index 61b2b656..b33dd764 100644
      set_text(s_hint_down, lv_obj_get_scroll_bottom(s_page_box) > 0 ? s_down_text : (page ? "Back" : "Cancel"));
  }
  
-@@ -315,6 +401,45 @@ static const char *sleep_name(int secs)
+@@ -315,6 +408,45 @@ static const char *sleep_name(int secs)
      return "Custom";
  }
  
@@ -21608,7 +22209,7 @@ index 61b2b656..b33dd764 100644
  static void value_text(int item, char *buf, size_t n)
  {
      static const char *const WIFI_VALUES[] = { "Off", "Not set", "Joining", "On", "Failed", "Not found" };
-@@ -331,6 +456,24 @@ static void value_text(int item, char *buf, size_t n)
+@@ -331,6 +463,34 @@ static void value_text(int item, char *buf, size_t n)
      case ITEM_BRIGHTNESS:
          snprintf(buf, n, "%d%%", muse_settings_brightness());
          break;
@@ -21623,6 +22224,16 @@ index 61b2b656..b33dd764 100644
 +    case ITEM_TURN_PANEL:
 +        strlcpy(buf, cardis_flipped() & turned_by(item) ? "180\u00b0" : "0\u00b0", n);
 +        break;
++    case ITEM_THEME:
++        strlcpy(buf, cardis_theme_says(), n);
++        break;
++    case ITEM_UPDATE_MODE: {
++        static const char *const MODES[] = {
++            [CU_MODE_OFF] = "Only when I ask", [CU_MODE_ASK] = "Tell me", [CU_MODE_NIGHT] = "Install at night",
++        };
++        strlcpy(buf, muse_lang_menu(MODES[cardis_config()->update]), n);
++        break;
++    }
 +    case ITEM_UPDATE: {
 +        cardis_update_status_t u;
 +        cardis_update_get(&u);
@@ -21633,7 +22244,7 @@ index 61b2b656..b33dd764 100644
      case ITEM_MIC:
          snprintf(buf, n, "%d dB", muse_settings_mic_gain());
          break;
-@@ -346,6 +489,11 @@ static void value_text(int item, char *buf, size_t n)
+@@ -346,6 +506,11 @@ static void value_text(int item, char *buf, size_t n)
      case ITEM_TEXT:
          strlcpy(buf, TEXT_NAMES[muse_settings_text_size()], n);
          break;
@@ -21645,7 +22256,7 @@ index 61b2b656..b33dd764 100644
  #endif
      case ITEM_PHONE:
          strlcpy(buf, muse_settings_ble_on() ? "On" : "Off", n);
-@@ -390,6 +538,7 @@ static void value_text(int item, char *buf, size_t n)
+@@ -390,6 +555,7 @@ static void value_text(int item, char *buf, size_t n)
      }
  }
  
@@ -21653,7 +22264,7 @@ index 61b2b656..b33dd764 100644
  static void status_text(char *buf, size_t n)
  {
      muse_wifi_status_t w;
-@@ -413,6 +562,7 @@ static void status_text(char *buf, size_t n)
+@@ -413,6 +579,7 @@ static void status_text(char *buf, size_t n)
               esp_app_get_description()->version);
      muse_text_to_label(buf, n);   /* network and phone names can have curly quotes */
  }
@@ -21661,7 +22272,7 @@ index 61b2b656..b33dd764 100644
  
  static void pm_text(char out[24], int pm)
  {
-@@ -455,6 +605,35 @@ static void battery_text(char *buf, size_t n)
+@@ -455,6 +622,37 @@ static void battery_text(char *buf, size_t n)
               wakes, busy);
  }
  
@@ -21675,8 +22286,10 @@ index 61b2b656..b33dd764 100644
 +        return muse_board->audio_init != NULL;   /* an amplifier (board_ll_cardis_m.c, init) */
 +    case ITEM_TURN_MAIN:
 +    case ITEM_TURN_PANEL:
++    case ITEM_THEME:
 +        return !cardis_mirrored();   /* one picture on both */
 +    case ITEM_UPDATE:
++    case ITEM_UPDATE_MODE:
 +        return sizeof(CONFIG_MUSE_LL_CARDIS_M_UPDATE_REPO) > 1;   /* where it looks */
 +    case ITEM_MIC_TEST:
 +        return cardis_voice_mic() != CARDIS_MIC_OFF;   /* with none found too: it says what the wires carry */
@@ -21697,7 +22310,7 @@ index 61b2b656..b33dd764 100644
  /* A row the board offers: the call's only where a call works (muse_call_supported, as Settings and the home). */
  static bool item_shown(int i)
  {
-@@ -463,8 +642,12 @@ static bool item_shown(int i)
+@@ -463,8 +661,12 @@ static bool item_shown(int i)
          return muse_call_supported();
      }
  #endif
@@ -21710,7 +22323,7 @@ index 61b2b656..b33dd764 100644
  }
  
  /* Its place in the list as shown (a hidden row takes none). */
-@@ -482,11 +665,20 @@ static void refresh(void)
+@@ -482,11 +684,20 @@ static void refresh(void)
      char buf[256];   /* a page whose labels and names are UTF-8 (status_text) */
      if (s_view == VIEW_LIST) {
          for (int i = 0; i < ITEM_COUNT; i++) {
@@ -21731,7 +22344,7 @@ index 61b2b656..b33dd764 100644
                  lv_obj_set_style_bg_opa(s_rows[i], i == s_sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
              }
              /* Scroll by whole rows so none is ever cut in half. */
-@@ -501,9 +693,19 @@ static void refresh(void)
+@@ -501,9 +712,19 @@ static void refresh(void)
              s_shown_sel = s_sel;
          }
      } else if (s_view == VIEW_STATUS) {
@@ -21740,18 +22353,18 @@ index 61b2b656..b33dd764 100644
 +#else
          status_text(buf, sizeof(buf));
 +#endif
-+        set_text(s_page, buf);
-+        page_hint();
+         set_text(s_page, buf);
+         page_hint();
 +#if CONFIG_MUSE_CARDIS
 +    } else if (s_view == VIEW_HEALTH) {
 +        cardis_health_text(buf, sizeof(buf));
-         set_text(s_page, buf);
-         page_hint();
++        set_text(s_page, buf);
++        page_hint();
 +#endif
      } else if (s_view == VIEW_BATTERY) {
          int64_t now = esp_timer_get_time();
          if (!s_batt_shown_us || now - s_batt_shown_us >= 1000000) {
-@@ -533,6 +735,20 @@ static void show(view_t view)
+@@ -533,6 +754,20 @@ static void show(view_t view)
          set_text(s_hint_down, muse_board->keyboard ? "Esc Back" : "Back");
          select_hint("Back");
          break;
@@ -21772,7 +22385,7 @@ index 61b2b656..b33dd764 100644
      case VIEW_POWER: {
          char text[96];
          snprintf(text, sizeof(text), muse_lang_menu("Turn Muse off?\n\nPress the %s button to turn it back on."),
-@@ -592,6 +808,31 @@ static void activate(int item, int direction)
+@@ -592,6 +827,40 @@ static void activate(int item, int direction)
          muse_settings_set_brightness(value_step(BRIGHT_STEPS, COUNT(BRIGHT_STEPS), muse_settings_brightness(), direction));
  #endif
          break;
@@ -21784,6 +22397,15 @@ index 61b2b656..b33dd764 100644
 +        if (cardis_set_flipped(screens, (cardis_flipped() & screens) != screens)) {
 +            cardis_ui_turn();
 +        }
++        break;
++    }
++    case ITEM_THEME:   /* the panel shows it at once */
++        (void)cardis_theme_next();
++        break;
++    case ITEM_UPDATE_MODE: {
++        /* From telling to the night's install, to neither, and back. */
++        static const uint8_t NEXT[] = { [CU_MODE_ASK] = CU_MODE_NIGHT, [CU_MODE_NIGHT] = CU_MODE_OFF, [CU_MODE_OFF] = CU_MODE_ASK };
++        (void)cardis_set_update_mode(NEXT[cardis_config()->update]);
 +        break;
 +    }
 +    case ITEM_UPDATE:   /* the panel says how it goes */
@@ -21804,7 +22426,7 @@ index 61b2b656..b33dd764 100644
      case ITEM_MIC:
          muse_settings_set_mic_gain(value_step(GAIN_STEPS, COUNT(GAIN_STEPS), muse_settings_mic_gain(), direction));
          break;
-@@ -607,6 +848,11 @@ static void activate(int item, int direction)
+@@ -607,6 +876,11 @@ static void activate(int item, int direction)
      case ITEM_TEXT:
          muse_settings_set_text_size((muse_settings_text_size() + (direction < 0 ? COUNT(TEXT_NAMES) - 1 : 1)) % COUNT(TEXT_NAMES));
          break;
@@ -21816,7 +22438,7 @@ index 61b2b656..b33dd764 100644
  #endif
      case ITEM_PHONE:
          muse_ble_phone_setup(!muse_settings_ble_on());
-@@ -650,7 +896,11 @@ static void activate(int item, int direction)
+@@ -650,7 +924,11 @@ static void activate(int item, int direction)
          return;
      case ITEM_SLEEP_NOW:
          muse_menu_close();
@@ -21828,7 +22450,7 @@ index 61b2b656..b33dd764 100644
          return;
      case ITEM_RESET:
          show(VIEW_RESET);
-@@ -691,6 +941,9 @@ static void handle(muse_menu_key_t key)
+@@ -691,6 +969,9 @@ static void handle(muse_menu_key_t key)
          break;
      case VIEW_STATUS:
      case VIEW_BATTERY:
@@ -21838,7 +22460,7 @@ index 61b2b656..b33dd764 100644
          /* Up and Down scroll a page that runs past the screen, then go back. */
          if ((key == MUSE_MENU_DOWN || key == MUSE_MENU_UP) && page_scroll(key == MUSE_MENU_DOWN ? 1 : -1)) {
              page_hint();
-@@ -701,6 +954,9 @@ static void handle(muse_menu_key_t key)
+@@ -701,6 +982,9 @@ static void handle(muse_menu_key_t key)
          break;
      case VIEW_POWER:
      case VIEW_RESET:
@@ -21848,7 +22470,7 @@ index 61b2b656..b33dd764 100644
          if ((key == MUSE_MENU_DOWN || key == MUSE_MENU_UP) && page_scroll(key == MUSE_MENU_DOWN ? 1 : -1)) {
              page_hint();   /* the rest of the question; an arrow still never confirms */
          } else if (key == MUSE_MENU_BACK || key == MUSE_MENU_LEFT ||
-@@ -708,6 +964,13 @@ static void handle(muse_menu_key_t key)
+@@ -708,6 +992,13 @@ static void handle(muse_menu_key_t key)
              show(VIEW_LIST);
          } else if (key == MUSE_MENU_SELECT) {
              bool power = s_view == VIEW_POWER;
@@ -21862,7 +22484,7 @@ index 61b2b656..b33dd764 100644
              muse_menu_close();
              if (power) muse_input_request_power_off();
              else {
-@@ -748,6 +1011,55 @@ static int bar_slot(const muse_button_hint_t *icon)
+@@ -748,6 +1039,55 @@ static int bar_slot(const muse_button_hint_t *icon)
      }
  }
  
@@ -21918,7 +22540,7 @@ index 61b2b656..b33dd764 100644
  static void align_on_bar(lv_obj_t *l, int slot, int pad)
  {
      if (slot < 0) {
-@@ -801,6 +1113,11 @@ void muse_menu_build(lv_obj_t *parent, int w, int h)
+@@ -801,6 +1141,11 @@ void muse_menu_build(lv_obj_t *parent, int w, int h)
      lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_OFF);
      lv_obj_remove_flag(s_list, LV_OBJ_FLAG_CLICKABLE);
      for (int i = 0; i < ITEM_COUNT; i++) {
@@ -21930,7 +22552,7 @@ index 61b2b656..b33dd764 100644
          lv_obj_t *r = lv_obj_create(s_list);
          lv_obj_remove_style_all(r);
          lv_obj_set_size(r, lv_pct(100), s_row_h);
-@@ -860,6 +1177,11 @@ void muse_menu_build(lv_obj_t *parent, int w, int h)
+@@ -860,6 +1205,11 @@ void muse_menu_build(lv_obj_t *parent, int w, int h)
      }
      s_hint_select = label(s_root, font, COLOR_TEXT, "");
      align_on_bar(s_hint_select, select, pad);
@@ -22679,10 +23301,10 @@ index 6c57f31b..7d4d7b99 100644
  | FoloToy AI Passport | `esp32c3` | [`devices/sdkconfig.muse`](sdkconfig.muse), [`devices/sdkconfig.muse-ai-passport`](sdkconfig.muse-ai-passport) | `tools/muse/board.sh build ai-passport` |
 diff --git a/esp32/devices/guides/lilygo-t8-c3.md b/esp32/devices/guides/lilygo-t8-c3.md
 new file mode 100644
-index 00000000..02fcdec6
+index 00000000..7e41f815
 --- /dev/null
 +++ b/esp32/devices/guides/lilygo-t8-c3.md
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,62 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -22710,9 +23332,8 @@ index 00000000..02fcdec6
 +  normally: accents, ° º ª, arrows and one-color ☀ ⛅ ☁ 🌧 ⛈ ❄ 🌫 💨 🌙 ☔ ⚡ 💧
 +  🌡 ✓ ✗ ⚠ ★ ❤ ⏰ 📅 🔔 show. Other emoji don't.
 +- `avatar.set_expression`: a look for a while.
-+- `panel.set_brightness`: both; kept.
-+- `panel.set_rotation`: both pictures upside down (180) or back (0), or
-+  just one; kept.
++- `panel.set_brightness`, `panel.set_rotation` (180 or 0, both or one) and
++  `panel.set_theme` (the panel's colours) are kept.
 +- `panel.status`: connection, memory, uptime. `screens_on` false: the owner
 +  turned them off; a press shows them, with what you wrote.
 +- `update.check`: away a few seconds to look, as from its menu. Installing
@@ -22748,10 +23369,10 @@ index 00000000..02fcdec6
 +- Brightness dims the picture, not the backlight: black still glows.
 diff --git a/esp32/devices/guides/ll-cardis-m.md b/esp32/devices/guides/ll-cardis-m.md
 new file mode 100644
-index 00000000..21004681
+index 00000000..f139fbf2
 --- /dev/null
 +++ b/esp32/devices/guides/ll-cardis-m.md
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,61 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -22783,8 +23404,9 @@ index 00000000..21004681
 +  the owner's still image as the avatar only `happy` shows.
 +- `avatar.set_source`, if listed, picks the avatar: only when asked.
 +- `panel.set_brightness`: both displays; kept.
-+- `panel.set_rotation`: turns both pictures upside down (180) or back (0),
-+  or just one; kept.
++- `panel.set_rotation`: both pictures upside down (180) or back (0), or one;
++  kept.
++- `panel.set_theme`: the panel's colours; kept.
 +- `panel.status`: connection, memory, uptime.
 +- `device.health` says in `resets` why it last restarted. If `warnings` has
 +  `last_reset_...`, tell the owner. `health.reset_counters` zeroes the
@@ -22792,7 +23414,7 @@ index 00000000..21004681
 +- `strip.set` lights an LED strip the owner may have wired. It can't tell
 +  if one is there: ask first.
 +- `update.check`, if listed: call again after 10 seconds for the answer.
-+  Installing waits for a press on the gadget, or 3 am.
++  Installing waits for a press on it, or 3 am.
 +- `display.*` commands show an image in the avatar's place, 240x240 and
 +  round, until `display.show_animation` or a press.
 +- With voice, holding the button records a note; the reply is text.
@@ -22807,7 +23429,7 @@ index 00000000..21004681
 +## Recovery
 +
 +- "Refazer pareamento" in the menu forgets Wi-Fi and the pairing.
-+- If it's frozen, unplug it and plug it in.
++- Frozen? Unplug it and plug it in.
 +
 +## Limits
 +
@@ -23152,10 +23774,10 @@ index 00000000..6c4010b2
 +  ido junto. O teste dos fios mostra isso em dois minutos.
 diff --git a/esp32/devices/ll-cardis-m.md b/esp32/devices/ll-cardis-m.md
 new file mode 100644
-index 00000000..5be37132
+index 00000000..b5f7ecb4
 --- /dev/null
 +++ b/esp32/devices/ll-cardis-m.md
-@@ -0,0 +1,589 @@
+@@ -0,0 +1,591 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -23677,6 +24299,7 @@ index 00000000..5be37132
 +| `panel.show_text` | mostra um texto no painel, sobre o avatar ou nos dois |
 +| `panel.set_brightness` | ajusta o brilho, e fica gravado |
 +| `panel.set_rotation` | vira as duas telas, ou uma só, de cabeça para baixo (180) ou desvira (0), e fica gravado. O menu do botão tem o mesmo |
++| `panel.set_theme` | cores do painel: um tema pronto (`theme`), ou `background`, `ring`, `text`, `secondary`, `accent`, `clock`, `wifi` e `icons` em `RRGGBB`. Só muda o que vier, e fica gravado. Um texto ilegível sobre o fundo é recusado. O menu do botão passa pelos temas prontos |
 +| `panel.status` | informa rede, sinal, memória, tempo ligado, último reinício e versão |
 +| `device.health` | saúde: por que a placa reiniciou, quantas vezes ligou e a última falha |
 +| `health.reset_counters` | zera essa contagem |
@@ -23699,6 +24322,7 @@ index 00000000..5be37132
 +| `>health?` | por que a placa reiniciou, e a contagem |
 +| `>health.clear` | zera essa contagem |
 +| `>panel.text=Olá` | texto no painel |
++| `>panel.theme=amber` | tema do painel, ou cores: `>panel.theme=ring:00A0FF,text:FFFFFF` |
 +| `>panel.mirrored=on` | displays sem a modificação do CS |
 +| `>avatar.look=happy` | expressão: `happy`, `attentive`, `thinking`, `talking`, `upset`, `goodbye`, `normal` |
 +| `>avatar.source=personal` | Meu Muse, ou `builtin` para o original |
@@ -23747,10 +24371,10 @@ index 00000000..5be37132
 +traz o nome da rede.
 diff --git a/esp32/devices/sdkconfig.muse-lilygo-t8-c3 b/esp32/devices/sdkconfig.muse-lilygo-t8-c3
 new file mode 100644
-index 00000000..7b1e4974
+index 00000000..d04e18d7
 --- /dev/null
 +++ b/esp32/devices/sdkconfig.muse-lilygo-t8-c3
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,122 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -23848,6 +24472,8 @@ index 00000000..7b1e4974
 +CONFIG_LWIP_TCP_SND_BUF_DEFAULT=5760
 +CONFIG_LWIP_TCP_WND_DEFAULT=5760
 +
++# What marks the signs in a text that have a colour of their own (cardis_ui.c, mark_signs): "#" is in many texts.
++CONFIG_LV_TXT_COLOR_CMD="`"
 +CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
 +CONFIG_LV_DRAW_THREAD_STACK_SIZE=4096
 +CONFIG_LV_DRAW_LAYER_SIMPLE_BUF_SIZE=4096
@@ -23873,10 +24499,10 @@ index 00000000..7b1e4974
 +CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
 diff --git a/esp32/devices/sdkconfig.muse-ll-cardis-m b/esp32/devices/sdkconfig.muse-ll-cardis-m
 new file mode 100644
-index 00000000..9424b18f
+index 00000000..dc461bd7
 --- /dev/null
 +++ b/esp32/devices/sdkconfig.muse-ll-cardis-m
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,85 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -23938,6 +24564,8 @@ index 00000000..9424b18f
 +CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=15
 +CONFIG_ESP_PHY_REDUCE_TX_POWER=y
 +
++# What marks the signs in a text that have a colour of their own (cardis_ui.c, mark_signs): "#" is in many texts.
++CONFIG_LV_TXT_COLOR_CMD="`"
 +CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
 +# Two-button menu.
 +CONFIG_LV_FONT_MONTSERRAT_12=y
@@ -24051,7 +24679,7 @@ index 5792d069..b53f2e06 100644
          bool "Enable private support bug reporting"
          default n
 diff --git a/esp32/main/app.c b/esp32/main/app.c
-index 5afe283f..50b2f7ca 100644
+index 5afe283f..1e23cfdc 100644
 --- a/esp32/main/app.c
 +++ b/esp32/main/app.c
 @@ -142,6 +142,14 @@
@@ -24069,21 +24697,22 @@ index 5afe283f..50b2f7ca 100644
  #include "setup_boot.h"
  #if CONFIG_MUSE_ENABLED
  #include "muse_glue.h"
-@@ -2742,6 +2750,42 @@ static void finish_vm_auth_refresh_task(void) {
+@@ -2742,12 +2750,56 @@ static void finish_vm_auth_refresh_task(void) {
  #endif
  }
  
 +#if CONFIG_MUSE_SESSION_YIELDS
-+#define SESSION_STACK_FREED (8 * 1024)   // most of the session task's 12 KB, whatever else comes and goes
 +// Ends a session that was refused or can't reach its VM, before a worker opens a TLS connection of its own: the heap
-+// has no room for both. The idle task frees the stack, and with the face and the panel drawing it can be a while
-+// before it runs: a second at most.
++// has no room for both. The idle task frees the session task's 12 KB stack, and with the face and the panel drawing it
++// can be a while before it runs: over a second, seldom; after five the worker goes on as it is. How much is free says
++// nothing here, as the session's TLS buffers come back first; the task is known by its name until then.
 +static void session_makes_room(void) {
-+    size_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
 +    noise_ctrl_disconnect();
-+    for (int i = 0; i < 50 && heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < before + SESSION_STACK_FREED; i++) {
++    for (int i = 0; i < 250 && xTaskGetHandle("noise_ctrl"); i++) {
 +        vTaskDelay(pdMS_TO_TICKS(20));
 +    }
++    // It's off the list before its stack is freed, and the idle task may be put off in between, by a frame or two.
++    vTaskDelay(pdMS_TO_TICKS(200));
 +}
 +#endif
 +
@@ -24112,10 +24741,28 @@ index 5afe283f..50b2f7ca 100644
  static void vm_auth_refresh_task(void *arg) {
      (void)arg;
  
-@@ -2759,8 +2803,15 @@ static void vm_auth_refresh_task(void *arg) {
++#if CONFIG_MUSE_SESSION_YIELDS
++    // The heartbeat has the gate for a moment every 5 s, longer while a handshake takes the CPU from it. A refresh
++    // skipped for that leaves the session refused until its next attempt, over a minute later.
++    const TickType_t gate_wait = pdMS_TO_TICKS(5000);
++#else
++    const TickType_t gate_wait = 0;
++#endif
+     bool have_operation_gate = false;
+     if (s_operation_gate) {
+-        have_operation_gate = operation_gate_take(0, "VM credential refresh");
++        have_operation_gate = operation_gate_take(gate_wait, "VM credential refresh");
+         if (!have_operation_gate) {
+             ESP_LOGI(TAG, "skipping VM credential refresh; another operation is active");
+             finish_vm_auth_refresh_task();
+@@ -2758,9 +2810,18 @@ static void vm_auth_refresh_task(void *arg) {
+     }
  
      ESP_LOGI(TAG, "refreshing VM credentials and reconnecting");
-     if (wifi_mgr_is_connected() && config_is_provisioned()) {
+-    if (wifi_mgr_is_connected() && config_is_provisioned()) {
++    if (gate_wait && noise_ctrl_is_connected()) {
++        ESP_LOGI(TAG, "whoever had the gate connected it");
++    } else if (wifi_mgr_is_connected() && config_is_provisioned()) {
 +#if CONFIG_MUSE_SESSION_YIELDS
 +        session_makes_room();
 +#endif
@@ -24128,7 +24775,7 @@ index 5afe283f..50b2f7ca 100644
          }
      } else {
          ESP_LOGW(TAG, "cannot refresh VM credentials without WiFi and pairing");
-@@ -2910,6 +2961,9 @@ static void vm_wake_task(void *arg) {
+@@ -2910,6 +2971,9 @@ static void vm_wake_task(void *arg) {
          if (hold && esp_timer_get_time() < hold->due_us) hold = NULL;   // that VM is held off still
          if (hold) {
              ESP_LOGI(TAG, "VM %s unreachable; asking the API to wake it", vm_id);
@@ -24138,7 +24785,7 @@ index 5afe283f..50b2f7ca 100644
              long retry_after_s = -1;
              int rc = vm_api_wake_vm(access, vm_id, &retry_after_s);
              if (rc == VM_API_ERR_AUTH && have_operation_gate) {
-@@ -2937,6 +2991,9 @@ static void vm_wake_task(void *arg) {
+@@ -2937,6 +3001,9 @@ static void vm_wake_task(void *arg) {
                               rc == VM_API_ERR_AUTH ? "refused to wake the VM" : "has no wake for the VM (HTTP 404)");
                  }
              }
@@ -24148,7 +24795,7 @@ index 5afe283f..50b2f7ca 100644
          }
          free(access);
          if (have_operation_gate) operation_gate_give();
-@@ -5372,6 +5429,12 @@ static cJSON *on_ws_command(
+@@ -5372,6 +5439,12 @@ static cJSON *on_ws_command(
          return async;
      }
  #endif
@@ -24161,7 +24808,7 @@ index 5afe283f..50b2f7ca 100644
  #if CONFIG_MUSE_STACKCHAN_COMMANDS
      if (strncmp(command, "stackchan.", 10) == 0) {
          cJSON *result = stackchan_command(command, params);
-@@ -7381,6 +7444,9 @@ void app_run(void) {
+@@ -7381,6 +7454,9 @@ void app_run(void) {
  #endif
      identity_init();
      muse_boot_mark("identity");
@@ -24171,7 +24818,7 @@ index 5afe283f..50b2f7ca 100644
      // Before any join: the trial's clock, and what counts its network's joins
      // and answers as they come (wifi_trial_tick()).
      s_trial_clock_lock = xSemaphoreCreateMutex();
-@@ -7463,6 +7529,14 @@ void app_run(void) {
+@@ -7463,6 +7539,14 @@ void app_run(void) {
      // session, BLE or the tunnel take any memory. Does not return.
      if (ota_boot_requested()) ota_boot_run(join_wifi_for_ota_boot);
  #endif
@@ -24186,7 +24833,7 @@ index 5afe283f..50b2f7ca 100644
  
      noise_ctrl_init(identity_node_id(), identity_ble_name(), on_ws_control_status);
      noise_ctrl_set_command_cb(on_ws_command);
-@@ -7911,6 +7985,9 @@ void app_run(void) {
+@@ -7911,6 +7995,9 @@ void app_run(void) {
              if (!ovr_ssid[0]) {
                  persist_connected_wifi_channel();
              }
@@ -25848,7 +26495,7 @@ index 3ea5956c..26bf2ed6 100644
      muse_glue_start();   /* the board's SAFE key watch first (muse_bootguard_entry_watch) */
  #else
 diff --git a/esp32/main/noise_control.cpp b/esp32/main/noise_control.cpp
-index e6b6bd59..5a5a315f 100644
+index e6b6bd59..5a3f8657 100644
 --- a/esp32/main/noise_control.cpp
 +++ b/esp32/main/noise_control.cpp
 @@ -24,6 +24,10 @@
@@ -25911,7 +26558,7 @@ index e6b6bd59..5a5a315f 100644
                  nullptr, nullptr);
      add_command(commands, "device.guide",
                  "This device's usage guide (Markdown): what it is, its "
-@@ -2614,6 +2624,86 @@ static char *build_register_json(void) {
+@@ -2614,6 +2624,101 @@ static char *build_register_json(void) {
                  light_required, light_optional);
  #endif
  
@@ -25945,12 +26592,27 @@ index e6b6bd59..5a5a315f 100644
 +    add_command(commands, "panel.set_rotation",
 +                "Turn the displays' pictures upside down or back: both together, or one. Kept across restarts.",
 +                turn_required, turn_optional);
++    cJSON *theme_optional = cJSON_CreateObject();
++    cJSON_AddItemToObject(theme_optional, "theme",
++                          string_param("default, purple, green, red, amber or mono. Colours given with it go over it."));
++    cJSON_AddItemToObject(theme_optional, "background", string_param("RRGGBB, hex; or default. So are the rest."));
++    cJSON_AddItemToObject(theme_optional, "ring", string_param("Around the edge."));
++    cJSON_AddItemToObject(theme_optional, "text", string_param("Main text."));
++    cJSON_AddItemToObject(theme_optional, "secondary", string_param("Dim text."));
++    cJSON_AddItemToObject(theme_optional, "accent", string_param("Title and moving ring; default goes by state."));
++    cJSON_AddItemToObject(theme_optional, "clock", string_param("The time."));
++    cJSON_AddItemToObject(theme_optional, "wifi", string_param("Its symbol; default goes by signal."));
++    cJSON_AddItemToObject(theme_optional, "icons", string_param("Weather signs and arrows; default is text's."));
++    add_command(commands, "panel.set_theme",
++                "Colour the information panel, not the avatar's display, at once. What isn't given stays. Text "
++                "unreadable on the background is refused. Kept across restarts and updates.",
++                nullptr, theme_optional);
 +    cJSON *status_optional = cJSON_CreateObject();
 +    cJSON_AddItemToObject(status_optional, "show_seconds",
 +                          int_param("Also show it on the gadget this long, 0-120 (default 0)."));
 +    add_command(commands, "panel.status",
 +                "Returns the gadget's connection, IP, Wi-Fi signal, free memory, uptime, last restart, firmware "
-+                "version, brightness, rotation, avatar and LED strip.",
++                "version, brightness, rotation, panel colours, avatar and LED strip.",
 +                nullptr, status_optional);
 +    add_command(commands, "health.reset_counters",
 +                "Start the restart counts of device.health again from zero. Only when the owner asks.",
@@ -25998,7 +26660,7 @@ index e6b6bd59..5a5a315f 100644
  #if CONFIG_HOMEHUB_BLE_COMMANDS
      ble_commands_register(commands);
  #endif
-@@ -2677,6 +2767,9 @@ static char *build_register_json(void) {
+@@ -2677,6 +2782,9 @@ static char *build_register_json(void) {
  // Queued result from an asynchronous command.
  static void queue_result(noise_ctrl_session_generation_t session_generation,
                           const char *request_id, cJSON *result) {
@@ -26008,7 +26670,7 @@ index e6b6bd59..5a5a315f 100644
      if (!session_generation || !s_result_q || !request_id) {
          cJSON_Delete(result);
          return;
-@@ -2791,6 +2884,9 @@ extern "C" cJSON *noise_ctrl_device_health_json(bool for_bug_report) {
+@@ -2791,6 +2899,9 @@ extern "C" cJSON *noise_ctrl_device_health_json(bool for_bug_report) {
      cJSON_AddItemToObject(metrics, "usb_power",
                            usb_power ? usb_power : cJSON_CreateNull());
      cJSON_AddItemToObject(health, "metrics", metrics);
@@ -26018,7 +26680,7 @@ index e6b6bd59..5a5a315f 100644
  #if CONFIG_HOMEHUB_TUNNEL
      cJSON_AddBoolToObject(health, "tunnel_connected", noise_tunnel_is_connected());
      // tunnel_connected only means the stream is open. Idle time and counters
-@@ -2961,6 +3057,9 @@ static void handle_invoke_request(
+@@ -2961,6 +3072,9 @@ static void handle_invoke_request(
      }
  
      ESP_LOGI(TAG, "invoke request: command=%s", command);
@@ -27714,10 +28376,10 @@ index 00000000..18a09d98
 +    unittest.main()
 diff --git a/esp32/tests/test_ll_cardis_m.py b/esp32/tests/test_ll_cardis_m.py
 new file mode 100644
-index 00000000..6d13a072
+index 00000000..4614305a
 --- /dev/null
 +++ b/esp32/tests/test_ll_cardis_m.py
-@@ -0,0 +1,603 @@
+@@ -0,0 +1,837 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -27834,6 +28496,128 @@ index 00000000..6d13a072
 +}
 +"""
 +
++THEME = r"""
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "cardis_theme.h"
++int main(void)
++{
++    float c;
++    int32_t rgb;
++    /* Every ready-made theme can be read, by more than what's refused, and is found by its name. */
++    for (int i = 0; i < ct_count(); i++) {
++        const ct_theme_t *t = ct_theme(i);
++        assert(ct_find(ct_theme_name(i)) == i && ct_match(t) == i && ct_unreadable(t, &c) == CT_PARTS);
++        assert(strstr(CT_THEMES, ct_theme_name(i)));
++        assert(ct_contrast((uint32_t)t->rgb[CT_TEXT], (uint32_t)t->rgb[CT_BACKGROUND]) >= 7.f);
++        assert(ct_contrast((uint32_t)t->rgb[CT_SECONDARY], (uint32_t)t->rgb[CT_BACKGROUND]) >= 4.5f);
++        /* What warns shows as it is on all of them. */
++        const uint32_t WARN[] = { 0x5CE08A, 0xFFB45C, 0xFF5C5C };
++        for (int k = 0; k < 3; k++) assert(ct_readable(WARN[k], (uint32_t)t->rgb[CT_BACKGROUND]) == WARN[k]);
++    }
++    assert(ct_find("blue") == CT_OWN && !strcmp(ct_theme_name(CT_OWN), "custom") && !strcmp(ct_theme_name(0), "default"));
++    /* What the panel looked like before it had themes. */
++    const ct_theme_t was = { { 0, 0x1D1833, 0xF2EFFF, 0x8B84A8, CT_AUTO, 0xF2EFFF, CT_AUTO, CT_AUTO } };
++    assert(ct_match(&was) == 0);
++    /* WCAG's own figures. */
++    assert(ct_contrast(0, 0xFFFFFF) > 20.99f && ct_contrast(0xFFFFFF, 0) < 21.01f && ct_contrast(0x123456, 0x123456) == 1.f);
++    c = ct_contrast(0x767676, 0xFFFFFF);
++    assert(c > 4.53f && c < 4.56f);
++    /* Any colour can be told from any background, and a legible one stays. */
++    for (uint32_t b = 0; b < 0x1000000; b += 0x0B0D11) {
++        for (uint32_t f = 0; f < 0x1000000; f += 0x1F2B35) {
++            uint32_t r = ct_readable(f, b);
++            assert(ct_contrast(r, b) >= CT_CONTRAST && (r == f || ct_contrast(f, b) < CT_CONTRAST));
++        }
++    }
++    assert(ct_parse(CT_TEXT, "ff8000", &rgb) && rgb == 0xFF8000 && ct_parse(CT_RING, "#00aBcD", &rgb) && rgb == 0x00ABCD);
++    assert(ct_parse(CT_ACCENT, "default", &rgb) && rgb == CT_AUTO && ct_parse(CT_RING, "default", &rgb) && rgb == 0x1D1833);
++    const char *const BAD[] = { "", "#", "12345", "1234567", "#12345", "##123456", "GG0000", "0xFF00", "red", "ff 800", "-12345" };
++    for (unsigned i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++) assert(!ct_parse(CT_TEXT, BAD[i], &rgb));
++    /* The ring may vanish; a text may not. */
++    ct_theme_t t = was;
++    t.rgb[CT_RING] = 0;
++    assert(ct_unreadable(&t, &c) == CT_PARTS && ct_match(&t) == CT_OWN);
++    t.rgb[CT_CLOCK] = 0x202020;
++    assert(ct_unreadable(&t, &c) == CT_CLOCK && c < CT_CONTRAST);
++    puts("ok");
++    return 0;
++}
++"""
++
++# cardis_theme.c over NVS's one blob: what is kept, what a broken one or a full NVS does, and the menu's round.
++KEPT = r"""
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "cardis_theme.h"
++#include "nvs.h"
++static unsigned char blob[128];
++static size_t size;
++static int full;
++esp_err_t nvs_open(const char *ns, nvs_open_mode_t mode, nvs_handle_t *h)
++{
++    *h = 1;
++    assert(!strcmp(ns, "ll_cardis"));
++    return mode == NVS_READONLY && !size ? ESP_ERR_NVS_NOT_FOUND : ESP_OK;
++}
++void nvs_close(nvs_handle_t h) { (void)h; }
++esp_err_t nvs_commit(nvs_handle_t h) { (void)h; return ESP_OK; }
++esp_err_t nvs_set_blob(nvs_handle_t h, const char *key, const void *v, size_t n)
++{
++    (void)h;
++    assert(!strcmp(key, "theme") && n <= sizeof(blob));
++    if (full) return ESP_FAIL;
++    memcpy(blob, v, size = n);
++    return ESP_OK;
++}
++esp_err_t nvs_get_blob(nvs_handle_t h, const char *key, void *v, size_t *n)
++{
++    (void)h;
++    (void)key;
++    if (!size) return ESP_ERR_NVS_NOT_FOUND;
++    if (*n < size) return ESP_FAIL;
++    memcpy(v, blob, *n = size);
++    return ESP_OK;
++}
++/* Each argument in turn: a theme's name, own, next, full, or load=FILE and save=FILE before and after the "restart". */
++int main(int argc, char **argv)
++{
++    for (int i = 1; i < argc; i++) {
++        ct_theme_t t;
++        FILE *f;
++        if (!strncmp(argv[i], "load=", 5)) {
++            if ((f = fopen(argv[i] + 5, "rb"))) { size = fread(blob, 1, sizeof(blob), f); fclose(f); }
++            continue;
++        }
++        if (!strncmp(argv[i], "save=", 5)) {
++            f = fopen(argv[i] + 5, "wb");
++            fwrite(blob, 1, size, f);
++            fclose(f);
++            continue;
++        }
++        if (!strcmp(argv[i], "full")) { full = 1; continue; }
++        unsigned at = cardis_theme_at();
++        bool ok = true;
++        if (!strcmp(argv[i], "next")) {
++            ok = cardis_theme_next();
++        } else if (!strcmp(argv[i], "own")) {
++            cardis_theme_get(&t);
++            t.rgb[CT_RING] = 0x112233;
++            ok = cardis_theme_set(&t);
++        } else if (strcmp(argv[i], "?")) {
++            ok = cardis_theme_set(ct_theme(ct_find(argv[i])));
++        }
++        cardis_theme_get(&t);
++        if (ok && strcmp(argv[i], "?")) assert(cardis_theme_at() != at);
++        printf("%s%s:%s ", ok ? "" : "!", ct_theme_name(ct_match(&t)), cardis_theme_says());
++    }
++    puts("");
++    return 0;
++}
++"""
++
 +CONFIG = r"""
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -27872,6 +28656,12 @@ index 00000000..6d13a072
 +        if (cardis_config()->talk != 22) return 1;
 +    }
 +    const cardis_config_t *c = cardis_config();
++    if (getenv("MODE")) {   /* what updates do, and once the menu says otherwise */
++        printf("was %d ", c->update);
++        if (*getenv("MODE") && !cardis_set_update_mode(atoi(getenv("MODE")))) return 1;
++        printf("is %d\n", c->update);
++        return 0;
++    }
 +    printf("%d %d %d %d %d %d.%d.%d %d.%d.%d|%d %d %d %d|%d %d %d|%d %d\n", c->cs2, c->strip, c->backlight, c->talk, c->menu,
 +           c->mic_bclk, c->mic_ws, c->mic_sd, c->spk_bclk, c->spk_ws, c->spk_din,
 +           c->mirrored, c->swap, c->turn1, c->turn2, c->leds, c->order, c->max_ma, c->utc_min, cardis_pins_ok(c));
@@ -27888,6 +28678,7 @@ index 00000000..6d13a072
 +#include "cardis_setup.h"
 +#include "cardis_ui.h"
 +#include "cardis_strip.h"
++#include "cardis_theme.h"
 +#include "cardis_update.h"
 +#include "cardis_voice.h"
 +#include "muse_link.h"
@@ -27909,6 +28700,17 @@ index 00000000..6d13a072
 +unsigned cardis_flipped(void) { return flipped; }
 +bool cardis_set_flipped(unsigned screens, bool on) { if (saves) flipped = on ? flipped | screens : flipped & ~screens; return saves; }
 +void cardis_ui_turn(void) { DID("flipped %u", flipped); }
++static ct_theme_t s_theme;
++static bool themed;
++void cardis_theme_get(ct_theme_t *out) { *out = themed ? s_theme : *ct_theme(0); }
++bool cardis_theme_set(const ct_theme_t *t)
++{
++    if (!saves) return false;
++    s_theme = *t;
++    themed = true;
++    DID("theme %s", ct_theme_name(ct_match(t)));
++    return true;
++}
 +bool cardis_setup_open(void) { DID("another token"); return saves; }
 +void cardis_ui_text(unsigned screens, const char *text, int seconds) { DID("text %u %s %d", screens, text, seconds); }
 +bool cardis_ui_expression(const char *name, int seconds) { DID("look %s %d", name, seconds); return strcmp(name, "dead"); }
@@ -27999,8 +28801,9 @@ index 00000000..6d13a072
 +    "esp_timer.h": "#pragma once\n#include <stdint.h>\nstatic inline int64_t esp_timer_get_time(void) { return 65000000; }\n",
 +    "esp_err.h": "#pragma once\ntypedef int esp_err_t;\n#define ESP_OK 0\n#define ESP_FAIL -1\n",
 +    "sdkconfig.h": "#pragma once\n",
-+    "esp_log.h": "#pragma once\n#define ESP_LOGE(...) ((void)TAG)\n#define ESP_LOGI(...) ((void)TAG)\n",
++    "esp_log.h": "#pragma once\n#define ESP_LOGE(...) ((void)TAG)\n#define ESP_LOGI(...) ((void)TAG)\n#define ESP_LOGW(...) ((void)TAG)\n",
 +    "nvs.h": """#pragma once
++#include <stddef.h>
 +#include <stdint.h>
 +#include "esp_err.h"
 +typedef uint32_t nvs_handle_t;
@@ -28012,6 +28815,14 @@ index 00000000..6d13a072
 +esp_err_t nvs_commit(nvs_handle_t h);
 +esp_err_t nvs_get_i32(nvs_handle_t h, const char *key, int32_t *out);
 +esp_err_t nvs_set_i32(nvs_handle_t h, const char *key, int32_t v);
++esp_err_t nvs_get_blob(nvs_handle_t h, const char *key, void *v, size_t *n);
++esp_err_t nvs_set_blob(nvs_handle_t h, const char *key, const void *v, size_t n);
++""",
++    "freertos/FreeRTOS.h": """#pragma once
++typedef int portMUX_TYPE;
++#define portMUX_INITIALIZER_UNLOCKED 0
++#define portENTER_CRITICAL(m) ((void)(m))
++#define portEXIT_CRITICAL(m) ((void)(m))
 +""",
 +}
 +
@@ -28043,6 +28854,7 @@ index 00000000..6d13a072
 +        self.addCleanup(tmp.cleanup)
 +        self.tmp = Path(tmp.name)
 +        for name, text in STUBS.items():
++            (self.tmp / name).parent.mkdir(exist_ok=True)
 +            (self.tmp / name).write_text(text)
 +
 +    def cc(self, source: str, *args: str) -> subprocess.CompletedProcess:
@@ -28056,6 +28868,58 @@ index 00000000..6d13a072
 +        built = self.cc(STRIP, str(BOARD / "cardis_strip_core.c"))
 +        self.assertEqual(built.returncode, 0, built.stderr)
 +        self.assertEqual(subprocess.run([str(self.tmp / "out")], capture_output=True, text=True, timeout=60).stdout, "ok\n")
++
++    def test_themes_can_be_read(self) -> None:
++        built = self.cc(THEME, str(BOARD / "cardis_theme_core.c"), "-lm")
++        self.assertEqual(built.returncode, 0, built.stderr)
++        self.assertEqual(subprocess.run([str(self.tmp / "out")], capture_output=True, text=True, timeout=120).stdout, "ok\n")
++
++    def test_a_theme_is_kept(self) -> None:
++        built = self.cc(KEPT, "-DCONFIG_MUSE_UI_LANG_PT_BR=1", *defines(), str(BOARD / "cardis_theme.c"),
++                        str(BOARD / "cardis_theme_core.c"), "-lm")
++        self.assertEqual(built.returncode, 0, built.stderr)
++        file = self.tmp / "blob"
++
++        def says(*args: str) -> list[str]:
++            ran = subprocess.run([str(self.tmp / "out"), f"load={file}", *args], capture_output=True, text=True, timeout=60)
++            self.assertEqual(ran.returncode, 0, ran.stderr)
++            return ran.stdout.strip().split(" ") if " " not in "".join(args) else []
++        names = subprocess.run([str(self.tmp / "out"), "?", *["next"] * 6], capture_output=True, text=True).stdout
++        self.assertEqual(names.strip(), "default:Padrão purple:Roxo green:Verde red:Vermelho amber:Âmbar "
++                                        "mono:Preto e branco default:Padrão")
++        self.assertEqual(says("purple", f"save={file}"), ["purple:Roxo"])
++        self.assertEqual(says("?"), ["purple:Roxo"])
++        # The owner's own stays there to go back to, after the last ready-made one.
++        out = subprocess.run([str(self.tmp / "out"), f"load={file}", "own", f"save={file}"], capture_output=True, text=True).stdout
++        self.assertEqual(out.strip(), "custom:As suas cores")
++        out = subprocess.run([str(self.tmp / "out"), f"load={file}", "?", "next", "red", "next", "next", "next", "next"],
++                             capture_output=True, text=True).stdout
++        self.assertEqual(re.findall(r"(\w+):", out), ["custom", "default", "red", "amber", "mono", "custom", "default"])
++        # NVS full: nothing changes. A blob of another size, layout or theme, or one nobody could read: the default.
++        self.assertEqual(says("full", "green"), ["!custom:As", "suas", "cores"])
++        good = file.read_bytes()
++        black = bytearray(good)
++        black[-8 * 4 + 2 * 4:-8 * 4 + 3 * 4] = bytes(4)   # its text, on black
++        for bad in (good[:-1], good + b"x", b"\x07" + good[1:], good[:1] + b"\x63" + good[2:], bytes(black)):
++            with self.subTest(bad[:3]):
++                file.write_bytes(bad)
++                self.assertEqual(says("?"), ["default:Padrão"])
++
++    def test_the_menus_update_choice(self) -> None:
++        built = self.cc(CONFIG.replace("(void)key; (void)v;", 'printf("%s=%d ", key, (int)v);', 1), *defines(),
++                        str(BOARD / "cardis_config.c"))
++        self.assertEqual(built.returncode, 0, built.stderr)
++
++        def mode(choice: str, *nvs: str) -> str:
++            return subprocess.run([str(self.tmp / "out"), *nvs], env={"MODE": choice}, capture_output=True, text=True,
++                                  timeout=60, check=True).stdout.strip()
++        self.assertEqual(mode("", "none"), "was 1 is 1")
++        self.assertEqual(mode("0", "update=1"), "was 1 upd_menu=4 is 0")
++        self.assertEqual(mode("2", "update=1"), "was 1 upd_menu=6 is 2")
++        self.assertEqual(mode("", "update=1", "upd_menu=6"), "was 2 is 2")    # it's kept, over the same sketch too
++        self.assertEqual(mode("1", "update=1", "upd_menu=6"), "was 2 upd_menu=5 is 1")
++        self.assertEqual(mode("", "update=0", "upd_menu=6"), "was 0 is 0")    # the sketch says something else since: that wins
++        self.assertEqual(mode("", "update=1", "upd_menu=7"), "was 1 is 1")
 +
 +    def test_one_button_is_tapped_or_held(self) -> None:
 +        built = self.cc(BUTTON)
@@ -28153,7 +29017,7 @@ index 00000000..6d13a072
 +
 +    def run_commands(self, *lines: str) -> list[tuple[object, str]]:
 +        require_cjson(CJSON)
-+        built = self.cc(COMMANDS, f"-I{CJSON}", *defines(), str(BOARD / "cardis_commands.c"),
++        built = self.cc(COMMANDS, f"-I{CJSON}", *defines(), str(BOARD / "cardis_commands.c"), str(BOARD / "cardis_theme_core.c"),
 +                        str(BOARD / "cardis_strip_core.c"), str(CJSON / "cJSON.c"), "-lm")
 +        self.assertEqual(built.returncode, 0, built.stderr)
 +        ran = subprocess.run([str(self.tmp / "out")], input="\n".join(lines) + "\n", capture_output=True, text=True,
@@ -28260,7 +29124,8 @@ index 00000000..6d13a072
 +        first, again, status = self.run_commands("=0,-1", "update.check", "update.check", "panel.status")
 +        self.assertEqual((first[0]["payload"]["update"], first[0]["payload"]["version"], first[1]),
 +                         ("checking", "1.2.3", "look for one"))
-+        self.assertEqual((again[0]["payload"], again[1]), ({"version": "1.2.3", "update": "checking"}, ""))
++        self.assertEqual((again[0]["payload"], again[1]), ({"version": "1.2.3", "update": "checking",
++                                                           "update_installs": "after a press on the gadget"}, ""))
 +        self.assertEqual(status[0]["payload"]["update"], "checking")
 +        found = self.run_commands("=3,-1,1.3.0", "panel.status")[0][0]["payload"]
 +        self.assertEqual((found["update"], found["update_version"], found["update_installs"]),
@@ -28274,6 +29139,33 @@ index 00000000..6d13a072
 +        self.assertEqual(self.run_commands(">update?", "=2,-1", ">update.install", ">update.check", "=3,-1,1.3.0",
 +                                           ">update.install"),
 +                         [(1, ""), (1, ""), (1, "look for one"), (1, "install")])
++
++    def test_a_theme_by_name_by_colour_and_back(self) -> None:
++        amber, ring, text, again, status, back = (r["payload"] for r, _ in self.run_commands(
++            'panel.set_theme {"theme":"amber"}', 'panel.set_theme {"ring":"#00ff00"}', 'panel.set_theme {"text":"FFFFFF","wifi":null}',
++            'panel.set_theme {"theme":"green","ring":"123456"}', "panel.status", 'panel.set_theme {"theme":"default"}'))
++        self.assertEqual((amber["theme"], amber["background"], amber["wifi"]), ("amber", "120A00", "auto"))
++        # Only what's given changes.
++        self.assertEqual(ring, {**amber, "theme": "custom", "ring": "00FF00"})
++        self.assertEqual(text, {**ring, "text": "FFFFFF"})
++        self.assertEqual((again["theme"], again["ring"], again["text"]), ("custom", "123456", "E9FFF2"))
++        self.assertEqual(status["panel_theme"], again)
++        self.assertEqual((back["theme"], back["ring"], back["accent"]), ("default", "1D1833", "auto"))
++        # Not a theme, not a colour, nothing at all, nothing legible: said, and nothing done.
++        for line, why in (('{"theme":"blue"}', "theme is default, "), ('{"ring":"12345"}', "ring is six"), ('{"text":255}', "text is six"),
++                          ("{}", "theme, or one of"), ('{"colour":"FF0000"}', "theme, or one of"),
++                          ('{"background":"FFFFFF"}', "text F2EFFF can't be read on background FFFFFF (contrast 1.1, at least 3)"),
++                          ('{"theme":"red","clock":"200000"}', "clock 200000 can't be read on background 140404")):
++            with self.subTest(line):
++                (result, did), = self.run_commands(f"panel.set_theme {line}")
++                self.assertIn(why, result["error"]["message"])
++                self.assertEqual((result["ok"], did), (False, ""))
++        self.assertEqual(self.run_commands("mirror", 'panel.set_theme {"theme":"red"}')[0][0]["error"]["code"], "unavailable")
++        self.assertEqual(self.run_commands("full", 'panel.set_theme {"theme":"red"}')[0][0]["error"]["code"], "unavailable")
++        self.assertNotIn("panel_theme", self.run_commands("mirror", "panel.status")[0][0]["payload"])
++        self.assertEqual([did for _, did in self.run_commands(">panel.theme=mono", ">panel.theme=text:00FF00,ring:112233",
++                                                              ">panel.theme=default", ">panel.theme=", ">panel.theme=text:1")],
++                         ["theme mono", "theme custom", "theme default", "", ""])
 +
 +    def test_one_picture_on_both_displays_takes_every_text(self) -> None:
 +        self.assertEqual(self.run_commands("mirror", 'panel.show_text {"text":"x"}')[0][1], "text 1 x 20")
@@ -28312,6 +29204,10 @@ index 00000000..6d13a072
 +        table = code[code.index("} COMMANDS[] = {"):]
 +        self.assertEqual(sorted(re.findall(r'add_command\(commands, "([^"]+)"', told)),
 +                         sorted(re.findall(r'\{ "([a-z._]+)", \w+ \}', table[:table.index("};")])))
++        themes = re.search(r'#define CT_THEMES "([^"]+)"', (BOARD / "cardis_theme.h").read_text()).group(1)
++        self.assertIn(f'"{themes}. ', told)
++        parts = re.findall(r'\[CT_\w+\] = "(\w+)"', (BOARD / "cardis_theme_core.c").read_text())
++        self.assertEqual(sorted(re.findall(r'theme_optional, "(\w+)"', told)), sorted(["theme", *parts]))
 +        looks = re.search(r'#define CARDIS_EXPRESSIONS "([^"]+)"', (BOARD / "cardis_ui.h").read_text()).group(1)
 +        self.assertIn(f'"{looks}."', told)
 +        drawn = (BOARD / "cardis_ui.c").read_text()
@@ -29954,10 +30850,10 @@ index 00000000..e819f968
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/README.md b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/README.md
 new file mode 100644
-index 00000000..51117041
+index 00000000..517c16df
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/README.md
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,177 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -30070,6 +30966,11 @@ index 00000000..51117041
 +**O token é um segredo.** Nunca o escreva no `.ino`, e não envie a ninguém o trecho
 +do Monitor Serial em que ele aparece. O sketch não contém token nenhum.
 +
++## Cores do painel
++
++O display 2 tem temas prontos: **Cores do painel**, no menu do botão, ou peça ao Muse, que também
++aceita as cores que você quiser (`panel.set_theme`). O avatar não muda, e a escolha fica gravada.
++
 +## Atualizações pela internet
 +
 +Funcionam quando o sketch veio dos releases do **seu** repositório no GitHub, que
@@ -30081,6 +30982,9 @@ index 00000000..51117041
 +| 0 | só procura quando você pedir |
 +| 1 | avisa no display: segurar o botão instala, um toque deixa para depois (padrão) |
 +| 2 | instala sozinha entre 3h e 5h |
++
++O item **Versão nova**, no menu do botão, muda isso sem o cabo, e a escolha fica gravada.
++Gravar o sketch de novo não a desfaz, a não ser que você mude o valor de `ATUALIZACAO`.
 +
 +Para procurar na hora, use **Procurar atualização**, no menu do botão, peça ao Muse ou mande
 +`>update.check` no Monitor Serial.
@@ -30535,10 +31439,10 @@ index 00000000..68c14a71
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
 new file mode 100644
-index 00000000..93f517db
+index 00000000..bb02c896
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,547 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -30744,7 +31648,9 @@ index 00000000..93f517db
 +| --- | --- |
 +| Brilho | das duas telas, de 10% a 100% |
 +| Girar as duas telas, o avatar ou o painel | vira 180 graus |
++| Cores do painel | passa pelos temas prontos do display 2, que muda na hora: Padrão, Roxo, Verde, Vermelho, Âmbar e Preto e branco. Se você já escolheu cores com o Muse, "As suas cores" vem depois deles |
 +| Procurar atualização | pergunta ao GitHub na hora, sem reiniciar. Embaixo do nome fica a versão atual, ou a nova que ela já achou |
++| Versão nova | o que fazer ao achar uma: Avisar, Instalar de madrugada ou Só quando eu pedir |
 +| Testar o microfone | ouve por 10 segundos e diz no display 2 se está captando, ou o que há de errado nos fios |
 +| Ganho do mic | quanto a sua voz é ampliada. Só com o microfone achado |
 +| Repouso automático e Bateria | só no T8-C3 com bateria. Na tomada, as telas só apagam pelo item Apagar a tela |
@@ -30912,6 +31818,42 @@ index 00000000..93f517db
 +deixa a placa mais lenta. `GIRO_TELA_1` e `GIRO_TELA_2`, no sketch, são outra coisa: acertam um
 +display que foi colado torto. O giro do menu soma com eles.
 +
++## Cores do painel
++
++O display 2 tem temas prontos, e aceita as cores que você quiser. O avatar, no display 1, não
++muda.
++
++**Pelo menu.** Desça até **Cores do painel** e segure: cada vez passa para o próximo tema.
++
++**Pelo Muse.** Peça "deixe o painel roxo", "aro verde e texto branco" ou "volte às cores
++padrão". O comando é `panel.set_theme`:
++
++| Campo | O que pinta |
++| --- | --- |
++| `theme` | tudo de uma vez: `default`, `purple`, `green`, `red`, `amber` ou `mono` |
++| `background` | o fundo |
++| `ring` | o aro parado |
++| `text` | o texto principal |
++| `secondary` | o texto menor e o rodapé |
++| `accent` | o título e o aro em movimento. No padrão, a cor segue o estado |
++| `clock` | as horas |
++| `wifi` | o símbolo de Wi-Fi. No padrão, a cor segue o sinal |
++| `icons` | os símbolos de clima e as setas dentro de um texto. No padrão, a cor do texto |
++
++Cada cor é `RRGGBB`, em hexadecimal, ou `default`. Só muda o que for enviado. Com `theme` e cores
++no mesmo pedido, as cores vão por cima do tema.
++
++**Pelo Monitor Serial:** `>panel.theme=amber`, `>panel.theme=ring:00A0FF,text:FFFFFF` ou
++`>panel.theme=default`.
++
++- Uma cor de texto parecida demais com o fundo é **recusada**, e nada muda. O contraste mínimo é
++  3 para 1. Para um fundo claro, mande o fundo e os textos no mesmo pedido.
++- Verde, laranja e vermelho dos avisos continuam com o mesmo sentido em todos os temas. Em um
++  fundo claro eles escurecem até dar para ler.
++- Os QR codes continuam pretos no branco, para o celular ler.
++- O tema fica gravado: continua depois de desligar, de atualizar pela internet e de gravar o
++  sketch de novo. O Muse o vê em `panel_theme`, no `panel.status`.
++
 +## Saúde da placa
 +
 +A placa anota por que reiniciou, quantas vezes ligou e quantas foram por defeito. O Muse lê
@@ -31002,6 +31944,9 @@ index 00000000..93f517db
 +| 0 | só procura quando você pedir |
 +| 1 | avisa no display: segurar o botão instala, um toque deixa para depois (padrão) |
 +| 2 | instala sozinha entre 3h e 5h |
++
++O item **Versão nova**, no menu do botão, muda isso sem o cabo, e a escolha fica gravada.
++Gravar o sketch de novo não a desfaz, a não ser que você mude o valor de `ATUALIZACAO`.
 +
 +- Ela procura cada vez que liga, e uma vez por dia de madrugada, quando reinicia para isso e
 +  volta em meio minuto.
@@ -31180,10 +32125,10 @@ index 00000000..6322df7b
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
 new file mode 100644
-index 00000000..c0f9c658
+index 00000000..23715d82
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,315 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -31368,7 +32313,9 @@ index 00000000..c0f9c658
 +| --- | --- |
 +| Brilho | das duas telas, de 10% a 100% |
 +| Girar as duas telas, o avatar ou o painel | vira 180 graus |
++| Cores do painel | passa pelos temas prontos do display 2, que muda na hora: Padrão, Roxo, Verde, Vermelho, Âmbar e Preto e branco. Se você já escolheu cores com o Muse, "As suas cores" vem depois deles |
 +| Procurar atualização | pergunta ao GitHub na hora, sem reiniciar. Embaixo do nome fica a versão atual, ou a nova que ela já achou |
++| Versão nova | o que fazer ao achar uma: Avisar, Instalar de madrugada ou Só quando eu pedir |
 +| Testar o microfone | ouve por 10 segundos e diz no display 2 se está captando, ou o que há de errado nos fios |
 +| Ganho do mic | quanto a sua voz é ampliada. Só com o microfone achado |
 +| Repouso automático e Bateria | só no T8-C3 com bateria. Na tomada, as telas só apagam pelo item Apagar a tela |
@@ -31398,6 +32345,42 @@ index 00000000..c0f9c658
 +Ele fica em uma área só dele na memória: continua lá sem energia e depois das
 +atualizações. Refazer o pareamento o apaga, porque ele é do dono da placa.
 +
++## Cores do painel
++
++O display 2 tem temas prontos, e aceita as cores que você quiser. O avatar, no display 1, não
++muda.
++
++**Pelo menu.** Desça até **Cores do painel** e segure: cada vez passa para o próximo tema.
++
++**Pelo Muse.** Peça "deixe o painel roxo", "aro verde e texto branco" ou "volte às cores
++padrão". O comando é `panel.set_theme`:
++
++| Campo | O que pinta |
++| --- | --- |
++| `theme` | tudo de uma vez: `default`, `purple`, `green`, `red`, `amber` ou `mono` |
++| `background` | o fundo |
++| `ring` | o aro parado |
++| `text` | o texto principal |
++| `secondary` | o texto menor e o rodapé |
++| `accent` | o título e o aro em movimento. No padrão, a cor segue o estado |
++| `clock` | as horas |
++| `wifi` | o símbolo de Wi-Fi. No padrão, a cor segue o sinal |
++| `icons` | os símbolos de clima e as setas dentro de um texto. No padrão, a cor do texto |
++
++Cada cor é `RRGGBB`, em hexadecimal, ou `default`. Só muda o que for enviado. Com `theme` e cores
++no mesmo pedido, as cores vão por cima do tema.
++
++**Pelo Monitor Serial:** `>panel.theme=amber`, `>panel.theme=ring:00A0FF,text:FFFFFF` ou
++`>panel.theme=default`.
++
++- Uma cor de texto parecida demais com o fundo é **recusada**, e nada muda. O contraste mínimo é
++  3 para 1. Para um fundo claro, mande o fundo e os textos no mesmo pedido.
++- Verde, laranja e vermelho dos avisos continuam com o mesmo sentido em todos os temas. Em um
++  fundo claro eles escurecem até dar para ler.
++- Os QR codes continuam pretos no branco, para o celular ler.
++- O tema fica gravado: continua depois de desligar, de atualizar pela internet e de gravar o
++  sketch de novo. O Muse o vê em `panel_theme`, no `panel.status`.
++
 +## Atualizações pela internet
 +
 +Funcionam quando o sketch veio dos releases do **seu** repositório no GitHub, que
@@ -31409,6 +32392,9 @@ index 00000000..c0f9c658
 +| 0 | só procura quando você pedir |
 +| 1 | avisa no display: segurar o botão instala, um toque deixa para depois (padrão) |
 +| 2 | instala sozinha entre 3h e 5h |
++
++O item **Versão nova**, no menu do botão, muda isso sem o cabo, e a escolha fica gravada.
++Gravar o sketch de novo não a desfaz, a não ser que você mude o valor de `ATUALIZACAO`.
 +
 +- Ela procura cada vez que liga, e uma vez por dia de madrugada, quando reinicia para isso e
 +  volta em meio minuto.

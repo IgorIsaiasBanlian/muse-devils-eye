@@ -4,6 +4,19 @@
 novos, das placas. O que toca em código compartilhado está abaixo, sempre atrás
 de uma opção de configuração. Nas outras placas do SDK essas opções ficam desligadas.
 
+## Desde a 1.8.4, para as cores do painel e a escolha da atualização
+
+| Arquivo | Mudança | Opção |
+| --- | --- | --- |
+| `components/muse/boards/ll_cardis_m/cardis_theme_core.c`, `cardis_theme.c`, `.h` | novos: os temas prontos, a leitura de `RRGGBB`, o contraste do WCAG e a gravação, junto com os outros ajustes da placa | `MUSE_CARDIS` |
+| `components/muse/boards/ll_cardis_m/cardis_ui.c` | as cores do display 2 vêm do tema. As telas sobre o avatar ficam com as de sempre, e um QR code continua preto no branco | |
+| `components/muse/boards/ll_cardis_m/cardis_commands.c` | `panel.set_theme`, `panel_theme` no `panel.status`, `>panel.theme=` no console. `update_installs` aparece sempre no `panel.status` | |
+| `components/muse/boards/ll_cardis_m/cardis_config.c` | `cardis_set_update_mode()`: a escolha do menu vale por cima da do sketch, até o sketch trazer outro valor | |
+| `components/muse/muse_menu.c`, `muse_lang.c` | os itens Cores do painel e Versão nova | `MUSE_CARDIS` |
+| `main/noise_control.cpp` | o anúncio do comando novo | `MUSE_LL_CARDIS_M_COMMANDS` |
+| `main/app.c` | a renovação da credencial espera a vez por até 5 segundos, em vez de desistir na hora, e `session_makes_room()` espera a tarefa da sessão sair da memória, em vez de olhar quanto há livre | `MUSE_SESSION_YIELDS` |
+| `devices/sdkconfig.muse-ll-cardis-m`, `sdkconfig.muse-lilygo-t8-c3` | `LV_TXT_COLOR_CMD`: o sinal que o LVGL usa para colorir um trecho de texto é a crase, porque `#` aparece em muitos textos | só nestas placas |
+
 ## Desde a 1.8.3, para o menu e a busca de versão
 
 | Arquivo | Mudança | Opção |

@@ -302,7 +302,7 @@ São até 15 segundos por vez, e a tela conta os últimos cinco. Sem o microfone
 | Pergunta do Muse | passa para a próxima opção | responde com a opção marcada |
 | "Nova versão" | deixa para depois | instala |
 
-![O menu em quatro momentos: Brilho, Procurar atualização, Testar o microfone e a página Saúde da placa](imagens/menu.png)
+![O menu em quatro momentos: Cores do painel, Procurar atualização, Versão nova e a página Saúde da placa](imagens/menu.png)
 
 O menu mostra só o que faz efeito na sua placa:
 
@@ -310,7 +310,9 @@ O menu mostra só o que faz efeito na sua placa:
 | --- | --- |
 | **Brilho** | das duas telas |
 | **Girar** as duas telas, o avatar ou o painel | vira 180 graus |
+| **Cores do painel** | passa pelos temas prontos |
 | **Procurar atualização** | pergunta na hora, sem reiniciar a placa |
+| **Versão nova** | o que fazer ao achar uma: avisar, instalar de madrugada ou só quando você pedir |
 | **Testar o microfone** | ouve por 10 segundos e diz se está captando, ou qual fio conferir |
 | **Ganho do mic** | quanto a sua voz é ampliada. Só com o microfone ligado |
 | **Tamanho do texto** | das respostas do Muse |
@@ -335,9 +337,18 @@ Fale do seu jeito, por voz ou pelo app. Alguns exemplos:
 | "Mostre a previsão do tempo no painel" | o clima, com os símbolos |
 | "Baixe o brilho para 30%" | muda as duas telas e fica gravado |
 | "Gire as telas" ou "gire só o painel" | vira 180 graus |
+| "Deixe o painel verde" ou "aro azul e texto branco" | muda as cores do painel |
 | "Faça uma cara feliz" | o avatar comemora |
 | "Como está a saúde da placa?" | ele conta há quanto tempo ela está ligada e se algo falhou |
 | "Procure uma atualização" | a placa procura agora, e volta em segundos com a resposta |
+
+### Escolha as cores do painel
+
+![O painel em seis temas: Padrão, Roxo, Verde, Vermelho, Âmbar e Preto e branco](imagens/temas.png)
+
+Passe pelos temas em **Cores do painel**, no menu do botão, ou peça ao Muse. Ele também aceita as cores que você quiser, uma por uma: fundo, aro, texto, título, horas e ícones. Se um texto fosse sumir no fundo, ele recusa e diz por quê. Enjoou? "Volte às cores padrão".
+
+O avatar não muda, e a escolha fica gravada.
 
 ### Montou de cabeça para baixo?
 
@@ -370,13 +381,13 @@ A placa procura uma versão nova quando liga e uma vez por dia. Achou? Ela avisa
 
 Ela só aceita versões publicadas aqui e assinadas com a chave deste projeto. O que mudou em cada uma está em [Releases](https://github.com/IgorIsaiasBanlian/muse-devils-eye/releases).
 
-Prefere que ela se atualize sozinha de madrugada, ou nunca? Mude `ATUALIZACAO`, no alto do `.ino`, e grave de novo:
+Em **Versão nova**, no menu do botão, você decide o que ela faz:
 
-| Valor | O que a placa faz |
+| Escolha | O que a placa faz |
 | --- | --- |
-| `0` | só procura quando você pedir, no menu ou ao Muse |
-| `1` | avisa e espera o botão. É o padrão |
-| `2` | instala sozinha, entre 3h e 5h |
+| **Avisar** | mostra o aviso e espera o botão. É o padrão |
+| **Instalar de madrugada** | instala sozinha, entre 3h e 5h |
+| **Só quando eu pedir** | não procura. Peça pelo menu ou ao Muse |
 
 ## Se algo der errado
 

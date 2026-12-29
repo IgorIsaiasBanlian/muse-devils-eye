@@ -1,3 +1,13 @@
+- **Cores do painel.** O display 2 tem seis temas prontos: Padrão, Roxo, Verde, Vermelho, Âmbar e Preto e branco. Escolha em "Cores do painel", no menu do botão, ou peça ao Muse. O avatar não muda.
+- **As suas próprias cores.** O Muse pode pintar o fundo, o aro, o texto, o texto menor, o título, as horas, o símbolo de Wi-Fi e os ícones, cada um por si. O comando é `panel.set_theme`, com cores em `RRGGBB`, e só muda o que ele enviar.
+- **Nada de tela ilegível.** Uma cor de texto parecida demais com o fundo é recusada, com o motivo, e nada muda. Os avisos em verde, laranja e vermelho continuam com o mesmo sentido em todos os temas.
+- **Vale em tudo o que aparece no display 2,** na hora e também de cabeça para baixo: textos, clima, relógio, respostas, perguntas, avisos, pareamento e atualização. Fica gravado depois de desligar, de atualizar e de gravar o sketch de novo.
+- **Versão nova, no menu do botão.** Você decide ali o que a placa faz ao achar uma versão nova: Avisar, Instalar de madrugada ou Só quando eu pedir. Em "Só quando eu pedir" ela não procura ao ligar nem reinicia de madrugada para isso.
+- **Volta mais certa da renovação da credencial.** Às vezes a renovação era pulada porque outra tarefa estava com a vez, e a placa passava mais de um minuto em "Conectando". Agora ela espera a vez. E a conexão nova só abre depois que a memória da antiga foi devolvida, o que acaba com as quedas mais fundas de memória nesse momento.
+- As telas continuam iguais às de antes enquanto você não escolher outro tema. O avatar, o giro, o pareamento, o Wi-Fi, os ajustes e a contagem de reinícios continuam. Não precisa mudar o sketch nem enviar o avatar de novo.
+
+Da 1.8.4, se você ainda não a instalou:
+
 - **O menu ficou só com o que faz efeito na sua placa.** Saíram Volume, Alto-falante, Repouso automático, Bateria e Desligar, que não mudavam nada em uma placa sem alto-falante e ligada na tomada, e Config. pelo celular, que só serve a uma página para desenvolvedores. No T8-C3 com bateria, Repouso automático e Bateria continuam. O Ganho do mic só aparece quando o microfone é achado.
 - **Procurar atualização, no menu do botão.** Nas placas ESP32-C3, a busca pedida agora leva poucos segundos e não reinicia a placa: ela sai da conversa, pergunta ao GitHub e volta. Vale também para o pedido feito ao Muse. A versão atual aparece embaixo do nome do item, ou a nova, quando já foi achada.
 - **Testar o microfone, no menu do botão.** Depois de soldar o INMP441, a própria placa diz se está captando a sua voz, ou qual fio conferir. Não precisa mais do Monitor Serial.
