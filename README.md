@@ -123,7 +123,7 @@ As letras da página, Jersey 10 e Figtree, são livres (SIL Open Font License) e
 
 O resto é automático. A placa avisa em até um dia. Para não esperar, peça ao Muse que procure uma atualização, ou mande `>update.check` no Monitor Serial.
 
-Para testar o caminho inteiro sem mudar nada, publique `1.8.3` e veja a placa se atualizar.
+Para testar o caminho inteiro sem mudar nada, publique `1.8.4` e veja a placa se atualizar.
 
 ## Se algo der errado no Actions
 

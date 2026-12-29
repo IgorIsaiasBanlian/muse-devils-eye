@@ -974,10 +974,10 @@ index 9679161b..26cc31fb 100644
          depends on MUSE_BOARD_GUITION_JC3248W535
 diff --git a/esp32/components/muse/boards/board_ll_cardis_m.c b/esp32/components/muse/boards/board_ll_cardis_m.c
 new file mode 100644
-index 00000000..df574547
+index 00000000..e1bac4d4
 --- /dev/null
 +++ b/esp32/components/muse/boards/board_ll_cardis_m.c
-@@ -0,0 +1,709 @@
+@@ -0,0 +1,730 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -1086,6 +1086,7 @@ index 00000000..df574547
 +    esp_lcd_panel_io_handle_t io;
 +    esp_lcd_panel_handle_t panel;
 +    lv_display_t *disp;
++    int quarters;   /* how far its picture is turned now */
 +} screen_t;
 +
 +static screen_t s_main, s_side;   /* Muse's, and the panel */
@@ -1141,6 +1142,27 @@ index 00000000..df574547
 +{
 +    esp_lcd_panel_swap_xy(s->panel, quarters & 1);
 +    esp_lcd_panel_mirror(s->panel, quarters == 1 || quarters == 2, quarters >= 2);
++    s->quarters = quarters;
++}
++
++/* As it's mounted, and half a turn more while it's to show upside down. */
++static int quarters_of(const screen_t *s)
++{
++    const cardis_config_t *c = cardis_config();
++    bool swap = !c->mirrored && c->swap, first = (s == &s_main) != swap;
++    return ((first ? c->turn1 : c->turn2) + 2 * (first ? c->flip1 : c->flip2)) & 3;
++}
++
++/* What a panel shows was written the old way round: all of it again. */
++void cardis_turn_screens(void)
++{
++    screen_t *const screens[] = { &s_main, &s_side };
++    for (int i = 0; i < 2; i++) {
++        if (screens[i]->disp && screens[i]->quarters != quarters_of(screens[i])) {
++            turn(screens[i], quarters_of(screens[i]));
++            lv_obj_invalidate(lv_display_get_screen_active(screens[i]->disp));
++        }
++    }
 +}
 +
 +static esp_err_t panel_new(screen_t *s, int cs, int reset)
@@ -1163,12 +1185,12 @@ index 00000000..df574547
 +    return esp_lcd_new_panel_gc9a01(s->io, &cfg, &s->panel);
 +}
 +
-+static esp_err_t panel_setup(screen_t *s, int quarters)
++static esp_err_t panel_setup(screen_t *s)
 +{
 +    ESP_RETURN_ON_ERROR(esp_lcd_panel_init(s->panel), TAG, "panel init");
 +    esp_lcd_panel_invert_color(s->panel, true);
 +    esp_lcd_panel_io_tx_param(s->io, 0xB6, (uint8_t[]){ 0x00, 0x20 }, 2);
-+    turn(s, quarters);
++    turn(s, quarters_of(s));
 +    return esp_lcd_panel_disp_on_off(s->panel, true);
 +}
 +
@@ -1297,7 +1319,6 @@ index 00000000..df574547
 +        .max_transfer_sz = LCD_RES * CARDIS_DRAW_LINES * 2,
 +    };
 +    bool two = !cardis_mirrored(), swap = two && cardis_config()->swap;
-+    int turn_1 = cardis_config()->turn1, turn_2 = cardis_config()->turn2;
 +    if (backlight_init() != ESP_OK || spi_bus_initialize(CARDIS_LCD_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK
 +        || panel_new(&s_main, swap ? CARDIS_CS2 : CARDIS_CS1, CARDIS_RST) != ESP_OK) {
 +        return NULL;
@@ -1306,10 +1327,10 @@ index 00000000..df574547
 +    two = two && panel_new(&s_side, swap ? CARDIS_CS1 : CARDIS_CS2, GPIO_NUM_NC) == ESP_OK;
 +    /* One reset line for both: once, then each panel's own setup. */
 +    esp_lcd_panel_reset(s_main.panel);
-+    if (panel_setup(&s_main, swap ? turn_2 : turn_1) != ESP_OK) {
++    if (panel_setup(&s_main) != ESP_OK) {
 +        return NULL;
 +    }
-+    two = two && panel_setup(&s_side, swap ? turn_1 : turn_2) == ESP_OK;
++    two = two && panel_setup(&s_side) == ESP_OK;
 +
 +    esp_lv_adapter_config_t adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
 +    adapter_cfg.task_core_id = MUSE_UI_CORE;
@@ -2278,10 +2299,10 @@ index 00000000..df62ca61
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c b/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c
 new file mode 100644
-index 00000000..f58fceb8
+index 00000000..d8deea2b
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_commands.c
-@@ -0,0 +1,503 @@
+@@ -0,0 +1,548 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2386,6 +2407,16 @@ index 00000000..f58fceb8
 +    return cJSON_IsString(v) && v->valuestring && v->valuestring[0] ? v->valuestring : NULL;
 +}
 +
++/* 0: no such screen. */
++static unsigned screens_of(const char *name, unsigned dflt)
++{
++    return !name                    ? dflt
++           : !strcmp(name, "panel") ? CARDIS_PANEL
++           : !strcmp(name, "main")  ? CARDIS_MAIN
++           : !strcmp(name, "both")  ? CARDIS_MAIN | CARDIS_PANEL
++                                    : 0;
++}
++
 +static cJSON *show_text(const cJSON *params)
 +{
 +    const char *text = text_of(params, "text"), *screen = text_of(params, "screen");
@@ -2398,10 +2429,7 @@ index 00000000..f58fceb8
 +        snprintf(detail, sizeof(detail), "text is at most %d bytes of UTF-8", CARDIS_TEXT_MAX);
 +        return failed("invalid_params", detail);
 +    }
-+    unsigned screens = !screen || !strcmp(screen, "panel") ? CARDIS_PANEL
-+                       : !strcmp(screen, "main")           ? CARDIS_MAIN
-+                       : !strcmp(screen, "both")           ? CARDIS_MAIN | CARDIS_PANEL
-+                                                           : 0;
++    unsigned screens = screens_of(screen, CARDIS_PANEL);
 +    if (!screens) {
 +        return failed("invalid_params", "screen is panel, main or both");
 +    }
@@ -2479,6 +2507,33 @@ index 00000000..f58fceb8
 +    cardis_ui_brightness(percent);
 +    cJSON *payload, *result = done(&payload);
 +    cJSON_AddNumberToObject(payload, "percent", percent);
++    return result;
++}
++
++static void add_rotation(cJSON *p)
++{
++    unsigned flipped = cardis_flipped();
++    cJSON_AddNumberToObject(p, "main", flipped & CARDIS_MAIN ? 180 : 0);
++    cJSON_AddNumberToObject(p, "panel", flipped & CARDIS_PANEL ? 180 : 0);
++}
++
++/* By the panels' own scan direction: no pixel is moved in memory. */
++static cJSON *set_rotation(const cJSON *params)
++{
++    int degrees;
++    unsigned screens = screens_of(text_of(params, "screen"), CARDIS_MAIN | CARDIS_PANEL);
++    if (!whole(params, "degrees", 0, 180, -1, &degrees) || (degrees != 0 && degrees != 180)) {
++        return failed("invalid_params", "degrees is required, 0 or 180");
++    }
++    if (!screens) {
++        return failed("invalid_params", "screen is both, main or panel");
++    }
++    if (!cardis_set_flipped(cardis_mirrored() ? CARDIS_MAIN | CARDIS_PANEL : screens, degrees == 180)) {
++        return failed("unavailable", "the setting couldn't be saved");
++    }
++    cardis_ui_turn();
++    cJSON *payload, *result = done(&payload);
++    add_rotation(payload);
 +    return result;
 +}
 +
@@ -2577,6 +2632,7 @@ index 00000000..f58fceb8
 +    cardis_health_brief(p);
 +    cJSON_AddStringToObject(p, "version", esp_app_get_description()->version);
 +    cJSON_AddNumberToObject(p, "brightness", muse_settings_brightness());
++    add_rotation(cJSON_AddObjectToObject(p, "rotation"));
 +    cJSON_AddBoolToObject(p, "voice", cardis_voice_ready());
 +    cardis_voice_add(p);
 +    cJSON_AddBoolToObject(p, "mirrored", cardis_mirrored());
@@ -2645,6 +2701,7 @@ index 00000000..f58fceb8
 +    } COMMANDS[] = {
 +        { "panel.show_text", show_text },
 +        { "panel.set_brightness", set_brightness },
++        { "panel.set_rotation", set_rotation },
 +        { "panel.status", status },
 +        { "avatar.set_expression", set_expression },
 +        { "update.check", update_check },
@@ -2755,6 +2812,15 @@ index 00000000..f58fceb8
 +        } else {
 +            result = failed("unavailable", "the setting couldn't be saved");
 +        }
++    } else if (!strncmp(line, "panel.rotation=", 15)) {
++        /* panel.rotation=DEGREES[,SCREEN] */
++        int degrees = -1;
++        char screen[8] = "both";
++        word = "panel.rotation";
++        sscanf(line + 15, "%d,%7s", &degrees, screen);
++        cJSON_AddNumberToObject(params, "degrees", degrees);
++        cJSON_AddStringToObject(params, "screen", screen);
++        result = cardis_command("panel.set_rotation", params);
 +    } else if (!strncmp(line, "panel.text=", 11)) {
 +        word = "panel.text";
 +        cJSON_AddStringToObject(params, "text", line + 11);
@@ -2787,10 +2853,10 @@ index 00000000..f58fceb8
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_config.c b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
 new file mode 100644
-index 00000000..49621973
+index 00000000..078defb9
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_config.c
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,326 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -2925,6 +2991,8 @@ index 00000000..49621973
 +    { "swap", &s_config.swap, 0, 1, false },
 +    { "turn1", &s_config.turn1, 0, 3, false },
 +    { "turn2", &s_config.turn2, 0, 3, false },
++    { "flip1", &s_config.flip1, 0, 1, false },
++    { "flip2", &s_config.flip2, 0, 1, false },
 +    { "leds", &s_config.leds, 1, 300, false },
 +    { "order", &s_config.order, 0, 2, false },
 +    { "max_ma", &s_config.max_ma, 50, 10000, false },
@@ -3084,6 +3152,35 @@ index 00000000..49621973
 +    }
 +    bool ok = nvs_set_i32(h, "mirrored", on) == ESP_OK && nvs_commit(h) == ESP_OK;
 +    nvs_close(h);
++    return ok;
++}
++
++/* Kept with the display, as turn1 and turn2 are: which of the two shows the avatar is a setting of its own. */
++unsigned cardis_flipped(void)
++{
++    const cardis_config_t *c = cardis_config();
++    bool swap = !c->mirrored && c->swap;
++    return ((swap ? c->flip2 : c->flip1) ? CARDIS_MAIN : 0) | ((swap ? c->flip1 : c->flip2) ? CARDIS_PANEL : 0);
++}
++
++bool cardis_set_flipped(unsigned screens, bool on)
++{
++    unsigned was = cardis_flipped(), now = on ? was | screens : was & ~screens;
++    if (now == was) {
++        return true;
++    }
++    bool swap = !s_config.mirrored && s_config.swap;
++    bool one = now & (swap ? CARDIS_PANEL : CARDIS_MAIN), two = now & (swap ? CARDIS_MAIN : CARDIS_PANEL);
++    nvs_handle_t h;
++    if (nvs_open(CARDIS_WIRING_NS, NVS_READWRITE, &h) != ESP_OK) {
++        return false;
++    }
++    bool ok = nvs_set_i32(h, "flip1", one) == ESP_OK && nvs_set_i32(h, "flip2", two) == ESP_OK && nvs_commit(h) == ESP_OK;
++    nvs_close(h);
++    if (ok) {
++        s_config.flip1 = one;
++        s_config.flip2 = two;
++    }
 +    return ok;
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_health.h b/esp32/components/muse/boards/ll_cardis_m/cardis_health.h
@@ -3989,10 +4086,10 @@ index 00000000..e4c67eb9
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
 new file mode 100644
-index 00000000..cbe07f6b
+index 00000000..9770afa0
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.c
-@@ -0,0 +1,1458 @@
+@@ -0,0 +1,1470 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -4112,7 +4209,7 @@ index 00000000..cbe07f6b
 +/* Asks from other tasks, taken at the next tick. */
 +static SemaphoreHandle_t s_lock;
 +static struct {
-+    bool text, look, status, brightness, test;
++    bool text, look, status, brightness, test, turn;
 +    unsigned text_screens;
 +    int text_s, look_s, status_s, brightness_pct, test_s, look_id;
 +} s_ask;
@@ -4343,6 +4440,7 @@ index 00000000..cbe07f6b
 +        { "display.show_animation", T("Avatar back", "Volta do avatar") },
 +        { "panel.show_text", T("New text", "Novo texto") },
 +        { "panel.set_brightness", T("Brightness", "Novo brilho") },
++        { "panel.set_rotation", T("Turning around", "Girando telas") },
 +        { "panel.status", T("Reading status", "Lendo o estado") },
 +        { "avatar.set_expression", T("New look", "Nova expressão") },
 +        { "avatar.set_source", T("New avatar", "Novo avatar") },
@@ -5108,10 +5206,13 @@ index 00000000..cbe07f6b
 +    if (s_ask.test) {
 +        start(&s_test_span, now, s_ask.test_s);
 +    }
-+    bool dim = s_ask.brightness;
++    bool dim = s_ask.brightness, turn = s_ask.turn;
 +    int pct = s_ask.brightness_pct;
-+    s_ask.text = s_ask.look = s_ask.status = s_ask.brightness = s_ask.test = false;
++    s_ask.text = s_ask.look = s_ask.status = s_ask.brightness = s_ask.test = s_ask.turn = false;
 +    xSemaphoreGive(s_lock);
++    if (turn) {
++        cardis_turn_screens();
++    }
 +    if (dim) {
 +        muse_settings_set_brightness(pct);   /* saved to flash: here, on a task with an internal stack */
 +    }
@@ -5389,6 +5490,14 @@ index 00000000..cbe07f6b
 +    }
 +}
 +
++void cardis_ui_turn(void)
++{
++    if (ask_begin()) {
++        s_ask.turn = true;
++        xSemaphoreGive(s_lock);
++    }
++}
++
 +void cardis_ui_test(int seconds)
 +{
 +    if (ask_begin()) {
@@ -5453,10 +5562,10 @@ index 00000000..cbe07f6b
 +}
 diff --git a/esp32/components/muse/boards/ll_cardis_m/cardis_ui.h b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.h
 new file mode 100644
-index 00000000..af514085
+index 00000000..e3c66129
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/cardis_ui.h
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,92 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -5510,15 +5619,16 @@ index 00000000..af514085
 +
 +/* The rest from any task: taken within a frame or two. */
 +
-+#define CARDIS_MAIN 1u
-+#define CARDIS_PANEL 2u
-+/* Shows text for seconds, in the largest size that fits; longer than a screen it scrolls. NULL or "": takes it down. */
++/* Shows text for seconds, in the largest size that fits; longer than a screen it scrolls. screens:
++ * CARDIS_MAIN, CARDIS_PANEL (ll_cardis_m.h). NULL or "": takes it down. */
 +void cardis_ui_text(unsigned screens, const char *text, int seconds);
 +/* The avatar's look for seconds, between turns. "normal": its own again. False: no such look. */
 +bool cardis_ui_expression(const char *name, int seconds);
 +#define CARDIS_EXPRESSIONS "happy, attentive, thinking, talking, upset, goodbye or normal"
 +void cardis_ui_status(int seconds);
 +void cardis_ui_brightness(int pct);
++/* The displays turn to where cardis_set_flipped() has them. */
++void cardis_ui_turn(void);
 +/* A test picture for seconds: which display is which, which way up, and whether red is red. */
 +void cardis_ui_test(int seconds);
 +
@@ -6356,10 +6466,10 @@ index 00000000..eab2cae6
 +#endif
 diff --git a/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
 new file mode 100644
-index 00000000..ba7b0526
+index 00000000..48353cfa
 --- /dev/null
 +++ b/esp32/components/muse/boards/ll_cardis_m/ll_cardis_m.h
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,193 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -6486,6 +6596,7 @@ index 00000000..ba7b0526
 +    int16_t spk_bclk, spk_ws, spk_din, amp_sd;   /* the first three -1: a microphone alone */
 +    int16_t voice;                     /* 0: don't look for the voice parts, their pins are free for others */
 +    int16_t mirrored, swap, turn1, turn2;
++    int16_t flip1, flip2;              /* 1: half a turn more (cardis_set_flipped) */
 +    int16_t leds, order, max_ma;       /* order: 0 GRB, 1 RGB, 2 BGR */
 +    int16_t utc_min;
 +    int16_t update;                    /* cu_mode_t (cardis_update_core.h) */
@@ -6527,6 +6638,15 @@ index 00000000..ba7b0526
 +/* Both displays on one chip select, as the board is sold. Setting it is for the next start. */
 +bool cardis_mirrored(void);
 +bool cardis_set_mirrored(bool on);
++
++#define CARDIS_MAIN 1u    /* the avatar's display */
++#define CARDIS_PANEL 2u   /* the other */
++/* The displays that show their picture upside down from how they were mounted, for one that sits the other way up:
++ * CARDIS_MAIN, CARDIS_PANEL or both. Kept; false: it couldn't be. The panels follow with cardis_ui_turn(). */
++unsigned cardis_flipped(void);
++bool cardis_set_flipped(unsigned screens, bool on);
++/* On LVGL's task: the panels as the settings have them now (board_ll_cardis_m.c). */
++void cardis_turn_screens(void);
 +
 +struct cJSON;
 +/* Muse's panel.*, avatar.* and strip.* commands (main/app.c): the result, or NULL when command isn't one of them. params may be
@@ -20894,10 +21014,18 @@ index 22e5ef92..615f531a 100644
      if (!strcmp(line, "review.next") || !strcmp(line, "review.prev")) {
          set_asleep(false, "reply review");
 diff --git a/esp32/components/muse/muse_lang.c b/esp32/components/muse/muse_lang.c
-index 9eb67456..f49e26c2 100644
+index 9eb67456..60fe75f9 100644
 --- a/esp32/components/muse/muse_lang.c
 +++ b/esp32/components/muse/muse_lang.c
-@@ -326,6 +326,9 @@ static const muse_lang_entry_t MENU[] = {
+@@ -323,9 +323,17 @@ static const muse_lang_entry_t MENU[] = {
+     { "Volume", "Volume" },
+     { "Speaker", "Alto-falante" },
+     { "Brightness", "Brilho" },
++#if CONFIG_MUSE_CARDIS
++    { "Turn both displays", "Girar as duas telas" },
++    { "Turn the avatar", "Girar o avatar" },
++    { "Turn the panel", "Girar o painel" },
++#endif
      { "Mic gain", "Ganho do mic" },
      { "Auto-sleep", "Repouso automático" },
      { "Text size", "Tamanho do texto" },
@@ -20907,7 +21035,7 @@ index 9eb67456..f49e26c2 100644
      { "Phone setup", "Config. pelo celular" },
      { "Status", "Status" },
      { "Battery", "Bateria" },
-@@ -346,6 +349,9 @@ static const muse_lang_entry_t MENU[] = {
+@@ -346,6 +354,9 @@ static const muse_lang_entry_t MENU[] = {
      { "Esc Cancel", "Esc Cancelar" },
      { LV_SYMBOL_DOWN " Down", LV_SYMBOL_DOWN " Descer" },
      { "Down " LV_SYMBOL_RIGHT, "Descer " LV_SYMBOL_RIGHT },
@@ -20917,7 +21045,7 @@ index 9eb67456..f49e26c2 100644
      /* Values */
      { "On", "Ligado" },
      { "Off", "Desligado" },
-@@ -556,9 +562,13 @@ const char *muse_lang_menu(const char *en)
+@@ -556,9 +567,13 @@ const char *muse_lang_menu(const char *en)
  /* LVGL's Montserrat has ASCII and its symbols; fonts/muse_font_vi_<px>.c has
   * Montserrat's Vietnamese letters at the same size and baseline, and
   * fonts/muse_font_pt_<px>.c its Portuguese ones (with 16 px for the touch
@@ -21080,10 +21208,10 @@ index 00000000..601f7114
 +
 +void muse_lv_reserve_stats(muse_lv_reserve_t *out);
 diff --git a/esp32/components/muse/muse_menu.c b/esp32/components/muse/muse_menu.c
-index 61b2b656..35bc48bd 100644
+index 61b2b656..a4f43c9b 100644
 --- a/esp32/components/muse/muse_menu.c
 +++ b/esp32/components/muse/muse_menu.c
-@@ -48,6 +48,12 @@
+@@ -48,6 +48,16 @@
  #if CONFIG_MUSE_APP_VIEW
  #include "muse_app_view.h"
  #endif
@@ -21093,10 +21221,14 @@ index 61b2b656..35bc48bd 100644
 +#if CONFIG_MUSE_PIXEL_AVATAR && CONFIG_MUSE_AVATAR_SYNC
 +#include "muse_pixel_avatar.h"
 +#endif
++#if CONFIG_MUSE_CARDIS
++#include "boards/ll_cardis_m/cardis_ui.h"
++#include "boards/ll_cardis_m/ll_cardis_m.h"
++#endif
  
  static const char *TAG = "muse_menu";
  
-@@ -65,6 +71,14 @@ static const char *TAG = "muse_menu";
+@@ -65,6 +75,14 @@ static const char *TAG = "muse_menu";
  #define FONT_COMPACT (&lv_font_montserrat_14)
  #endif
  
@@ -21111,7 +21243,19 @@ index 61b2b656..35bc48bd 100644
  #define IDLE_CLOSE_S 30.0f      /* back to the face if left alone */
  #define REFRESH_S 0.25f
  
-@@ -84,6 +98,9 @@ typedef enum {
+@@ -77,6 +95,11 @@ typedef enum {
+     ITEM_VOLUME,
+     ITEM_SPEAKER,
+     ITEM_BRIGHTNESS,
++#if CONFIG_MUSE_CARDIS
++    ITEM_TURN,
++    ITEM_TURN_MAIN,
++    ITEM_TURN_PANEL,
++#endif
+     ITEM_MIC,
+ #if CONFIG_MUSE_WAKEWORD_ENABLE
+     ITEM_WAKE,
+@@ -84,6 +107,9 @@ typedef enum {
      ITEM_SLEEP,
  #if CONFIG_MUSE_SMALL_FULL_REPLY
      ITEM_TEXT,
@@ -21121,7 +21265,19 @@ index 61b2b656..35bc48bd 100644
  #endif
      ITEM_PHONE,
      ITEM_WIFI,
-@@ -117,6 +134,9 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
+@@ -110,6 +136,11 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
+     [ITEM_VOLUME] = "Volume",
+     [ITEM_SPEAKER] = "Speaker",
+     [ITEM_BRIGHTNESS] = "Brightness",
++#if CONFIG_MUSE_CARDIS
++    [ITEM_TURN] = "Turn both displays",
++    [ITEM_TURN_MAIN] = "Turn the avatar",
++    [ITEM_TURN_PANEL] = "Turn the panel",
++#endif
+     [ITEM_MIC] = "Mic gain",
+ #if CONFIG_MUSE_WAKEWORD_ENABLE
+     [ITEM_WAKE] = "Wake word",
+@@ -117,6 +148,9 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
      [ITEM_SLEEP] = "Auto-sleep",
  #if CONFIG_MUSE_SMALL_FULL_REPLY
      [ITEM_TEXT] = "Text size",
@@ -21131,7 +21287,19 @@ index 61b2b656..35bc48bd 100644
  #endif
      [ITEM_PHONE] = "Phone setup",
      [ITEM_WIFI] = "Wi-Fi",
-@@ -150,6 +170,9 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
+@@ -143,6 +177,11 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
+     [ITEM_VOLUME] = "Change",
+     [ITEM_SPEAKER] = "Toggle",
+     [ITEM_BRIGHTNESS] = "Change",
++#if CONFIG_MUSE_CARDIS
++    [ITEM_TURN] = "Change",
++    [ITEM_TURN_MAIN] = "Change",
++    [ITEM_TURN_PANEL] = "Change",
++#endif
+     [ITEM_MIC] = "Change",
+ #if CONFIG_MUSE_WAKEWORD_ENABLE
+     [ITEM_WAKE] = "Toggle",
+@@ -150,6 +189,9 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
      [ITEM_SLEEP] = "Change",
  #if CONFIG_MUSE_SMALL_FULL_REPLY
      [ITEM_TEXT] = "Change",
@@ -21141,7 +21309,7 @@ index 61b2b656..35bc48bd 100644
  #endif
      [ITEM_PHONE] = "Toggle",
      [ITEM_WIFI] = "Toggle",
-@@ -230,8 +253,17 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color,
+@@ -230,8 +272,17 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color,
  static void set_text(lv_obj_t *l, const char *text)
  {
      text = muse_lang_menu(text);
@@ -21160,7 +21328,7 @@ index 61b2b656..35bc48bd 100644
              const lv_font_t *font = muse_lang_label_font(text, s_fine);
              lv_obj_set_style_text_font(l, font, 0);
              if (l == s_title) {
-@@ -276,6 +308,10 @@ static void page_hint(void)
+@@ -276,6 +327,10 @@ static void page_hint(void)
          return;
      }
      lv_obj_update_layout(s_page_box);
@@ -21171,7 +21339,7 @@ index 61b2b656..35bc48bd 100644
      bool page = s_view == VIEW_STATUS || s_view == VIEW_BATTERY;
      set_text(s_hint_down, lv_obj_get_scroll_bottom(s_page_box) > 0 ? s_down_text : (page ? "Back" : "Cancel"));
  }
-@@ -315,6 +351,38 @@ static const char *sleep_name(int secs)
+@@ -315,6 +370,45 @@ static const char *sleep_name(int secs)
      return "Custom";
  }
  
@@ -21207,10 +21375,36 @@ index 61b2b656..35bc48bd 100644
 +}
 +#endif
 +
++#if CONFIG_MUSE_CARDIS
++static unsigned turned_by(int item)
++{
++    return item == ITEM_TURN_MAIN ? CARDIS_MAIN : item == ITEM_TURN_PANEL ? CARDIS_PANEL : CARDIS_MAIN | CARDIS_PANEL;
++}
++#endif
++
  static void value_text(int item, char *buf, size_t n)
  {
      static const char *const WIFI_VALUES[] = { "Off", "Not set", "Joining", "On", "Failed", "Not found" };
-@@ -346,6 +414,11 @@ static void value_text(int item, char *buf, size_t n)
+@@ -331,6 +425,18 @@ static void value_text(int item, char *buf, size_t n)
+     case ITEM_BRIGHTNESS:
+         snprintf(buf, n, "%d%%", muse_settings_brightness());
+         break;
++#if CONFIG_MUSE_CARDIS
++    case ITEM_TURN:
++        if (cardis_flipped() == CARDIS_MAIN || cardis_flipped() == CARDIS_PANEL) {
++            strlcpy(buf, "0\u00b0 / 180\u00b0", n);   /* one of each */
++            break;
++        }
++        /* fall through */
++    case ITEM_TURN_MAIN:
++    case ITEM_TURN_PANEL:
++        strlcpy(buf, cardis_flipped() & turned_by(item) ? "180\u00b0" : "0\u00b0", n);
++        break;
++#endif
+     case ITEM_MIC:
+         snprintf(buf, n, "%d dB", muse_settings_mic_gain());
+         break;
+@@ -346,6 +452,11 @@ static void value_text(int item, char *buf, size_t n)
      case ITEM_TEXT:
          strlcpy(buf, TEXT_NAMES[muse_settings_text_size()], n);
          break;
@@ -21222,7 +21416,19 @@ index 61b2b656..35bc48bd 100644
  #endif
      case ITEM_PHONE:
          strlcpy(buf, muse_settings_ble_on() ? "On" : "Off", n);
-@@ -484,6 +557,9 @@ static void refresh(void)
+@@ -462,6 +573,11 @@ static bool item_shown(int i)
+     if (i == ITEM_CALL) {
+         return muse_call_supported();
+     }
++#endif
++#if CONFIG_MUSE_CARDIS
++    if (i == ITEM_TURN_MAIN || i == ITEM_TURN_PANEL) {
++        return !cardis_mirrored();   /* one picture on both */
++    }
+ #endif
+     (void)i;
+     return true;
+@@ -484,6 +600,9 @@ static void refresh(void)
          for (int i = 0; i < ITEM_COUNT; i++) {
              value_text(i, buf, sizeof(buf));
              set_text(s_values[i], buf);
@@ -21232,7 +21438,25 @@ index 61b2b656..35bc48bd 100644
          }
          if (s_sel != s_shown_sel) {
              for (int i = 0; i < ITEM_COUNT; i++) {
-@@ -607,6 +683,11 @@ static void activate(int item, int direction)
+@@ -592,6 +711,17 @@ static void activate(int item, int direction)
+         muse_settings_set_brightness(value_step(BRIGHT_STEPS, COUNT(BRIGHT_STEPS), muse_settings_brightness(), direction));
+ #endif
+         break;
++#if CONFIG_MUSE_CARDIS
++    case ITEM_TURN:
++    case ITEM_TURN_MAIN:
++    case ITEM_TURN_PANEL: {
++        unsigned screens = turned_by(item);
++        if (cardis_set_flipped(screens, (cardis_flipped() & screens) != screens)) {
++            cardis_ui_turn();
++        }
++        break;
++    }
++#endif
+     case ITEM_MIC:
+         muse_settings_set_mic_gain(value_step(GAIN_STEPS, COUNT(GAIN_STEPS), muse_settings_mic_gain(), direction));
+         break;
+@@ -607,6 +737,11 @@ static void activate(int item, int direction)
      case ITEM_TEXT:
          muse_settings_set_text_size((muse_settings_text_size() + (direction < 0 ? COUNT(TEXT_NAMES) - 1 : 1)) % COUNT(TEXT_NAMES));
          break;
@@ -21244,7 +21468,7 @@ index 61b2b656..35bc48bd 100644
  #endif
      case ITEM_PHONE:
          muse_ble_phone_setup(!muse_settings_ble_on());
-@@ -748,6 +829,52 @@ static int bar_slot(const muse_button_hint_t *icon)
+@@ -748,6 +883,52 @@ static int bar_slot(const muse_button_hint_t *icon)
      }
  }
  
@@ -21297,7 +21521,7 @@ index 61b2b656..35bc48bd 100644
  static void align_on_bar(lv_obj_t *l, int slot, int pad)
  {
      if (slot < 0) {
-@@ -860,6 +987,11 @@ void muse_menu_build(lv_obj_t *parent, int w, int h)
+@@ -860,6 +1041,11 @@ void muse_menu_build(lv_obj_t *parent, int w, int h)
      }
      s_hint_select = label(s_root, font, COLOR_TEXT, "");
      align_on_bar(s_hint_select, select, pad);
@@ -22046,7 +22270,7 @@ index 6c57f31b..7d4d7b99 100644
  | FoloToy AI Passport | `esp32c3` | [`devices/sdkconfig.muse`](sdkconfig.muse), [`devices/sdkconfig.muse-ai-passport`](sdkconfig.muse-ai-passport) | `tools/muse/board.sh build ai-passport` |
 diff --git a/esp32/devices/guides/lilygo-t8-c3.md b/esp32/devices/guides/lilygo-t8-c3.md
 new file mode 100644
-index 00000000..a0132474
+index 00000000..336d883f
 --- /dev/null
 +++ b/esp32/devices/guides/lilygo-t8-c3.md
 @@ -0,0 +1,63 @@
@@ -22078,6 +22302,8 @@ index 00000000..a0132474
 +  🌡 ✓ ✗ ⚠ ★ ❤ ⏰ 📅 🔔 show. Other emoji don't.
 +- `avatar.set_expression`: a look for a while, to react without words.
 +- `panel.set_brightness`: both; kept.
++- `panel.set_rotation`: turns both pictures upside down (180) or back (0),
++  or just one; kept.
 +- `panel.status`: connection, memory, uptime.
 +- `update.check`: the gadget restarts to look, away for half a minute.
 +  Installing waits for a press on it, or 3 am.
@@ -22094,7 +22320,7 @@ index 00000000..a0132474
 +- `microphone_stopped_answering`: a loose wire. The owner checks it.
 +- `kind` `update` is no fault: it looks for new firmware nightly.
 +- `power_on` is the plug or the reset button. One nobody made may be a power
-+  cut. The voltage isn't measured: only a drop to about 2.5 V is noticed.
++  cut. Only a drop to about 2.5 V is noticed.
 +- `health.reset_counters` zeroes the counts: only when the owner asks.
 +
 +## Controls
@@ -22105,20 +22331,18 @@ index 00000000..a0132474
 +## Recovery
 +
 +- "Refazer pareamento" in the menu forgets Wi-Fi and the pairing.
-+- A frozen one restarts itself.
 +
 +## Limits
 +
 +- Little memory: no images, texts of up to 512 bytes, and the avatar holds
 +  still while memory runs short.
 +- Brightness dims the picture, not the backlight: black still glows.
-+- Commands work only while it's connected.
 diff --git a/esp32/devices/guides/ll-cardis-m.md b/esp32/devices/guides/ll-cardis-m.md
 new file mode 100644
-index 00000000..471b8ba0
+index 00000000..21004681
 --- /dev/null
 +++ b/esp32/devices/guides/ll-cardis-m.md
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,60 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -22150,6 +22374,8 @@ index 00000000..471b8ba0
 +  the owner's still image as the avatar only `happy` shows.
 +- `avatar.set_source`, if listed, picks the avatar: only when asked.
 +- `panel.set_brightness`: both displays; kept.
++- `panel.set_rotation`: turns both pictures upside down (180) or back (0),
++  or just one; kept.
 +- `panel.status`: connection, memory, uptime.
 +- `device.health` says in `resets` why it last restarted. If `warnings` has
 +  `last_reset_...`, tell the owner. `health.reset_counters` zeroes the
@@ -22177,13 +22403,12 @@ index 00000000..471b8ba0
 +## Limits
 +
 +- Brightness dims the picture, not the backlight: black still glows.
-+- Commands work only while it's connected.
 diff --git a/esp32/devices/lilygo-t8-c3.md b/esp32/devices/lilygo-t8-c3.md
 new file mode 100644
-index 00000000..fb185644
+index 00000000..554c8eb8
 --- /dev/null
 +++ b/esp32/devices/lilygo-t8-c3.md
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,331 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -22360,6 +22585,8 @@ index 00000000..fb185644
 +- O LVGL aborta quando um pedido de memória é recusado, e cada linha de texto faz um. Aqui ele
 +  tem 6 KB próprios para quando o resto acaba (`MUSE_LV_RESERVE_BYTES`,
 +  `components/muse/muse_lv_mem.c`). A tela que mais pede usa perto de 4.
++- Virar uma tela de cabeça para baixo não gasta memória: o controlador do display muda a ordem
++  em que varre a imagem (MADCTL). Os três itens "Girar" do menu ocupam 2,4 KB.
 +
 +Até a 1.8.0, a renovação da credencial com um texto no painel derrubava a placa: o arco de
 +"Conectando", que gira durante a renovação, pede 1824 bytes por volta, e sobravam 1300. No emulador, com o clima longo rolando, um servidor
@@ -22515,10 +22742,10 @@ index 00000000..fb185644
 +  ido junto. O teste dos fios mostra isso em dois minutos.
 diff --git a/esp32/devices/ll-cardis-m.md b/esp32/devices/ll-cardis-m.md
 new file mode 100644
-index 00000000..1ee1fda9
+index 00000000..5cfe3690
 --- /dev/null
 +++ b/esp32/devices/ll-cardis-m.md
-@@ -0,0 +1,588 @@
+@@ -0,0 +1,589 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -23039,6 +23266,7 @@ index 00000000..1ee1fda9
 +| --- | --- |
 +| `panel.show_text` | mostra um texto no painel, sobre o avatar ou nos dois |
 +| `panel.set_brightness` | ajusta o brilho, e fica gravado |
++| `panel.set_rotation` | vira as duas telas, ou uma só, de cabeça para baixo (180) ou desvira (0), e fica gravado. O menu do botão tem o mesmo |
 +| `panel.status` | informa rede, sinal, memória, tempo ligado, último reinício e versão |
 +| `device.health` | saúde: por que a placa reiniciou, quantas vezes ligou e a última falha |
 +| `health.reset_counters` | zera essa contagem |
@@ -25122,7 +25350,7 @@ index 3ea5956c..26bf2ed6 100644
      muse_glue_start();   /* the board's SAFE key watch first (muse_bootguard_entry_watch) */
  #else
 diff --git a/esp32/main/noise_control.cpp b/esp32/main/noise_control.cpp
-index e6b6bd59..315e7336 100644
+index e6b6bd59..5a5a315f 100644
 --- a/esp32/main/noise_control.cpp
 +++ b/esp32/main/noise_control.cpp
 @@ -24,6 +24,10 @@
@@ -25185,7 +25413,7 @@ index e6b6bd59..315e7336 100644
                  nullptr, nullptr);
      add_command(commands, "device.guide",
                  "This device's usage guide (Markdown): what it is, its "
-@@ -2614,6 +2624,79 @@ static char *build_register_json(void) {
+@@ -2614,6 +2624,86 @@ static char *build_register_json(void) {
                  light_required, light_optional);
  #endif
  
@@ -25212,12 +25440,19 @@ index e6b6bd59..315e7336 100644
 +    cJSON_AddItemToObject(bright_required, "percent", int_param("10-100."));
 +    add_command(commands, "panel.set_brightness", "Set both displays' brightness. Kept across restarts.",
 +                bright_required, nullptr);
++    cJSON *turn_required = cJSON_CreateObject();
++    cJSON_AddItemToObject(turn_required, "degrees", int_param("0 (as mounted) or 180 (upside down)."));
++    cJSON *turn_optional = cJSON_CreateObject();
++    cJSON_AddItemToObject(turn_optional, "screen", string_param("both (default), main (the avatar) or panel."));
++    add_command(commands, "panel.set_rotation",
++                "Turn the displays' pictures upside down or back: both together, or one. Kept across restarts.",
++                turn_required, turn_optional);
 +    cJSON *status_optional = cJSON_CreateObject();
 +    cJSON_AddItemToObject(status_optional, "show_seconds",
 +                          int_param("Also show it on the gadget this long, 0-120 (default 0)."));
 +    add_command(commands, "panel.status",
 +                "Returns the gadget's connection, IP, Wi-Fi signal, free memory, uptime, last restart, firmware "
-+                "version, brightness, avatar and LED strip.",
++                "version, brightness, rotation, avatar and LED strip.",
 +                nullptr, status_optional);
 +    add_command(commands, "health.reset_counters",
 +                "Start the restart counts of device.health again from zero. Only when the owner asks.",
@@ -25265,7 +25500,7 @@ index e6b6bd59..315e7336 100644
  #if CONFIG_HOMEHUB_BLE_COMMANDS
      ble_commands_register(commands);
  #endif
-@@ -2677,6 +2760,9 @@ static char *build_register_json(void) {
+@@ -2677,6 +2767,9 @@ static char *build_register_json(void) {
  // Queued result from an asynchronous command.
  static void queue_result(noise_ctrl_session_generation_t session_generation,
                           const char *request_id, cJSON *result) {
@@ -25275,7 +25510,7 @@ index e6b6bd59..315e7336 100644
      if (!session_generation || !s_result_q || !request_id) {
          cJSON_Delete(result);
          return;
-@@ -2791,6 +2877,9 @@ extern "C" cJSON *noise_ctrl_device_health_json(bool for_bug_report) {
+@@ -2791,6 +2884,9 @@ extern "C" cJSON *noise_ctrl_device_health_json(bool for_bug_report) {
      cJSON_AddItemToObject(metrics, "usb_power",
                            usb_power ? usb_power : cJSON_CreateNull());
      cJSON_AddItemToObject(health, "metrics", metrics);
@@ -25285,7 +25520,7 @@ index e6b6bd59..315e7336 100644
  #if CONFIG_HOMEHUB_TUNNEL
      cJSON_AddBoolToObject(health, "tunnel_connected", noise_tunnel_is_connected());
      // tunnel_connected only means the stream is open. Idle time and counters
-@@ -2961,6 +3050,9 @@ static void handle_invoke_request(
+@@ -2961,6 +3057,9 @@ static void handle_invoke_request(
      }
  
      ESP_LOGI(TAG, "invoke request: command=%s", command);
@@ -26753,10 +26988,10 @@ index 00000000..1a516808
 +    unittest.main()
 diff --git a/esp32/tests/test_devils_eye_arduino.py b/esp32/tests/test_devils_eye_arduino.py
 new file mode 100644
-index 00000000..0dd27e50
+index 00000000..18a09d98
 --- /dev/null
 +++ b/esp32/tests/test_devils_eye_arduino.py
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,222 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -26907,12 +27142,13 @@ index 00000000..0dd27e50
 +    def test_settings_are_the_boards(self) -> None:
 +        self.settings("MuseDevilsEye", "ll-cardis-m", "LL_CARDIS_M", {
 +            "mirrored": "MIRRORED", "swap": "SWAP", "strip": "STRIP_GPIO", "leds": "STRIP_LEDS", "max_ma": "STRIP_MAX_MA",
-+            "spk_bclk": "SPK_BCLK_GPIO", "spk_ws": "SPK_WS_GPIO", "spk_din": "SPK_DIN_GPIO", "amp_sd": "AMP_SD_GPIO"}, {"order"})
++            "spk_bclk": "SPK_BCLK_GPIO", "spk_ws": "SPK_WS_GPIO", "spk_din": "SPK_DIN_GPIO", "amp_sd": "AMP_SD_GPIO"}, {"order"},
++                      {"flip1", "flip2"})   # turned at the gadget, and kept over an install
 +        # Its displays are never mirrored, and it has no strip or speaker: the board has a pin of -1 for those.
 +        self.settings("MuseT8C3", "lilygo-t8-c3", "LILYGO_T8_C3", {"spi_mhz": "SPI_MHZ", "swap": "SWAP"},
 +                      {"sck", "mosi", "dc", "rst", "cs1", "battery", "board", "wifi_power"},
 +                      {"mirrored", "strip", "leds", "order", "max_ma", "spk_bclk", "spk_ws", "spk_din", "amp_sd",
-+                       "wifi_rest"})    # and its radio never rests: only the Super Mini's does
++                       "wifi_rest", "flip1", "flip2"})    # and its radio never rests: only the Super Mini's does
 +
 +    def test_the_super_mini_differs_in_five_settings(self) -> None:
 +        t8, mini = (self.table((TOOL / name / f"{name}.ino").read_text(encoding="utf-8")) for name in ("MuseT8C3", "MuseSuperMini"))
@@ -26980,10 +27216,10 @@ index 00000000..0dd27e50
 +    unittest.main()
 diff --git a/esp32/tests/test_ll_cardis_m.py b/esp32/tests/test_ll_cardis_m.py
 new file mode 100644
-index 00000000..5466093e
+index 00000000..acd51e69
 --- /dev/null
 +++ b/esp32/tests/test_ll_cardis_m.py
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,601 @@
 +# Copyright (c) Meta Platforms, Inc. and affiliates.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -27171,6 +27407,10 @@ index 00000000..5466093e
 +bool cardis_mirrored(void) { return mirrored; }
 +const cardis_config_t *cardis_config(void) { static const cardis_config_t c = { .leds = 30, .max_ma = 500 }; return &c; }
 +bool cardis_set_mirrored(bool on) { DID("mirrored %d", on); return saves; }
++static unsigned flipped;
++unsigned cardis_flipped(void) { return flipped; }
++bool cardis_set_flipped(unsigned screens, bool on) { if (saves) flipped = on ? flipped | screens : flipped & ~screens; return saves; }
++void cardis_ui_turn(void) { DID("flipped %u", flipped); }
 +bool cardis_setup_open(void) { DID("another token"); return saves; }
 +void cardis_ui_text(unsigned screens, const char *text, int seconds) { DID("text %u %s %d", screens, text, seconds); }
 +bool cardis_ui_expression(const char *name, int seconds) { DID("look %s %d", name, seconds); return strcmp(name, "dead"); }
@@ -27456,6 +27696,64 @@ index 00000000..5466093e
 +        cleared = self.run_commands("health.reset_counters", "full", "health.reset_counters")
 +        self.assertEqual([(result["ok"], did) for result, did in cleared],
 +                         [(True, "counts cleared"), (False, "counts cleared")])
++
++    def test_the_displays_turn_together_or_one_at_a_time(self) -> None:
++        turn = "panel.set_rotation "
++        got = self.run_commands("panel.status", turn + '{"degrees":180}', "panel.status", turn + '{"degrees":0,"screen":"main"}',
++                                turn + '{"degrees":0,"screen":"both"}', turn + '{"degrees":180,"screen":"main"}',
++                                turn + '{"degrees":180,"screen":"panel"}', turn + '{"degrees":0,"screen":"panel"}', "panel.status")
++        self.assertEqual([did for _, did in got], ["", "flipped 3", "", "flipped 2", "flipped 0", "flipped 1", "flipped 3",
++                                                   "flipped 1", ""])
++        now = [result["payload"].get("rotation", result["payload"]) for result, _ in got]
++        self.assertEqual([(at["main"], at["panel"]) for at in now],
++                         [(0, 0), (180, 180), (180, 180), (0, 180), (0, 0), (180, 0), (180, 180), (180, 0), (180, 0)])
++        for params in ("", '{"degrees":90}', '{"degrees":-180}', '{"degrees":179.5}', '{"degrees":"180"}', '{"degrees":360}',
++                       '{"screen":"main"}', '{"degrees":180,"screen":"left"}'):
++            with self.subTest(params):
++                self.assertEqual([(result["error"]["code"], did) for result, did in self.run_commands((turn + params).strip())],
++                                 [("invalid_params", "")])
++        # Not kept: nothing turns either, so the next start shows what it does now.
++        self.assertEqual([(result["ok"], did) for result, did in self.run_commands("full", turn + '{"degrees":180}')],
++                         [(False, "")])
++        # One picture on both displays turns on both.
++        self.assertEqual(self.run_commands("mirror", turn + '{"degrees":180,"screen":"panel"}')[0][1], "flipped 3")
++        self.assertEqual(self.run_commands(">panel.rotation=180", ">panel.rotation=0,main", ">panel.rotation=0",
++                                           ">panel.rotation=180,main", ">panel.rotation=90", ">panel.rotation=", ">panel.rotation=0,x"),
++                         [(1, "flipped 3"), (1, "flipped 2"), (1, "flipped 0"), (1, "flipped 1"), (1, ""), (1, ""), (1, "")])
++
++    def test_a_turn_is_kept_with_its_display(self) -> None:
++        harness = CONFIG[:CONFIG.index("int main(")].replace(
++            "(void)h; (void)key; (void)v; return ESP_OK;",
++            "(void)h; printf(\"%s=%d \", key, (int)v); return s_full ? ESP_FAIL : ESP_OK;").replace(
++            "static int s_n, s_early;", "static int s_n, s_early, s_full;") + r"""
++int main(int argc, char **argv)
++{
++    s_n = argc - 1;
++    s_v = argv + 1;
++    printf("%u ", cardis_flipped());
++    bool ok = cardis_set_flipped(CARDIS_MAIN, true);
++    printf("%d%u ", ok, cardis_flipped());
++    ok = cardis_set_flipped(CARDIS_MAIN, true);   /* no change, nothing written */
++    printf("%d%u ", ok, cardis_flipped());
++    ok = cardis_set_flipped(CARDIS_MAIN | CARDIS_PANEL, true);
++    printf("%d%u ", ok, cardis_flipped());
++    s_full = 1;
++    ok = cardis_set_flipped(CARDIS_PANEL, false);
++    printf("%d%u", ok, cardis_flipped());
++    return 0;
++}
++"""
++        built = self.cc(harness, *defines(), str(BOARD / "cardis_config.c"))
++        self.assertEqual(built.returncode, 0, built.stderr)
++        for kept, out in (
++                (("swap=0",), "0 flip1=1 flip2=0 11 11 flip1=1 flip2=1 13 flip1=1 03"),
++                (("flip2=1",), "2 flip1=1 flip2=1 13 13 13 flip1=1 03"),
++                # The avatar on display 2, and a value that can't be: 0.
++                (("swap=1", "flip1=1", "flip2=7"), "2 flip1=1 flip2=1 13 13 13 flip1=0 03"),
++                (("swap=1", "mirrored=1"), "0 flip1=1 flip2=0 11 11 flip1=1 flip2=1 13 flip1=1 03")):
++            with self.subTest(kept):
++                ran = subprocess.run([str(self.tmp / "out"), *kept], capture_output=True, text=True, timeout=10)
++                self.assertEqual((ran.returncode, ran.stdout), (0, out), ran.stderr)
 +
 +    def test_updates(self) -> None:
 +        self.assertEqual(self.run_commands("update.check")[0][0]["error"]["code"], "unavailable")   # no repository
@@ -29406,7 +29704,7 @@ index 00000000..205acb07
 +#endif
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/src/instalador.cpp b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/src/instalador.cpp
 new file mode 100644
-index 00000000..8b13c775
+index 00000000..37416479
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseDevilsEye/src/instalador.cpp
 @@ -0,0 +1,163 @@
@@ -29552,7 +29850,7 @@ index 00000000..8b13c775
 +  Serial.printf("\n\nInstalador do Muse %s para o Devil's Eye (LL-CARDIS-M)\n", MUSE_VERSAO);
 +  telaIniciar({ .sck = 14, .mosi = 15, .dc = 26, .reset = 2, .cs1 = 27, .cs2 = valor(ajustes, quantos, "cs2"),
 +                .luz = valor(ajustes, quantos, "backlight") },
-+              valor(ajustes, quantos, "turn1"), valor(ajustes, quantos, "turn2"));
++              giro(ajustes, quantos, 1), giro(ajustes, quantos, 2));
 +  s_bloco = (uint8_t *)memoria(BLOCO);
 +  const esp_partition_t *destino = parte(ESP_PARTITION_TYPE_APP, "ota_1");
 +  if (apagarTudo || !museInstalado()) {
@@ -29736,10 +30034,10 @@ index 00000000..68c14a71
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
 new file mode 100644
-index 00000000..01188b73
+index 00000000..8961bee2
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseSuperMini/README.md
-@@ -0,0 +1,447 @@
+@@ -0,0 +1,483 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -30058,6 +30356,41 @@ index 00000000..01188b73
 +O texto pode ter até 512 bytes. Uma letra com acento ocupa dois, e um símbolo de clima,
 +três ou quatro.
 +
++## Girar as telas
++
++As duas telas podem ficar de cabeça para baixo, juntas ou uma de cada vez.
++
++**Pelo menu.** Dê um toque no botão para abrir, desça com toques até o item e segure:
++
++| Item | O que vira |
++| --- | --- |
++| Girar as duas telas | o avatar e o painel |
++| Girar o avatar | só o display 1 |
++| Girar o painel | só o display 2 |
++
++Embaixo de cada nome aparece a posição: 0° ou 180°. O menu continua aberto no mesmo item, então
++segure de novo para desvirar.
++
++**Pelo Muse.** Peça "gire as telas em 180 graus", ou "gire só o painel". Para desvirar, peça 0
++graus. O Muse vê a posição de cada uma em `rotation`, no `panel.status`.
++
++**Pelo Monitor Serial**, com o cabo:
++
++| Mande | O que faz |
++| --- | --- |
++| `>panel.rotation=180` | vira as duas |
++| `>panel.rotation=180,main` | vira só o avatar |
++| `>panel.rotation=180,panel` | vira só o painel |
++| `>panel.rotation=0` | desvira as duas |
++
++A tela gira na hora, com tudo o que aparece nela: textos, relógio, menu, pareamento e
++atualização. A escolha continua depois de desligar a placa, de atualizar pela internet e de
++gravar o sketch de novo. Só `APAGAR_TUDO` volta a 0.
++
++Quem gira a imagem é o controlador de cada display, então isso não ocupa memória de imagem nem
++deixa a placa mais lenta. `GIRO_TELA_1` e `GIRO_TELA_2`, no sketch, são outra coisa: acertam um
++display que foi colado torto. O giro do menu soma com eles.
++
 +## Saúde da placa
 +
 +A placa anota por que reiniciou, quantas vezes ligou e quantas foram por defeito. O Muse lê
@@ -30173,6 +30506,7 @@ index 00000000..01188b73
 +| Os dois displays iguais | os dois CS estão no mesmo pino |
 +| Avatar no display errado | `TROCAR_TELAS = true` |
 +| Imagem de lado | `GIRO_TELA_1` ou `GIRO_TELA_2` |
++| Imagem de cabeça para baixo | os itens "Girar", no menu do botão |
 +| "ERRO" no display | o Monitor Serial diz o motivo |
 +| "bootloader desta placa não é o do Muse" | abra o `.ino` de dentro da pasta completa, com o `bootloader.bin` |
 +| A rede não conecta ou cai | placa perto do roteador, antena livre, `POTENCIA_WIFI = 34` ou menos |
@@ -30322,10 +30656,10 @@ index 00000000..6322df7b
 +}
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
 new file mode 100644
-index 00000000..61dc82bf
+index 00000000..e1004a2a
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/README.md
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,252 @@
 +<!--
 +Copyright (c) Meta Platforms, Inc. and affiliates.
 +
@@ -30557,6 +30891,7 @@ index 00000000..61dc82bf
 +| Os dois displays iguais | os dois CS estão no mesmo pino |
 +| Avatar no display errado | `TROCAR_TELAS = true` |
 +| Imagem de lado | `GIRO_TELA_1` ou `GIRO_TELA_2` |
++| Imagem de cabeça para baixo | os itens "Girar", no menu do botão, ou peça ao Muse |
 +| "ERRO" no display | o Monitor Serial diz o motivo |
 +| "bootloader desta placa não é o do Muse" | abra o `.ino` de dentro da pasta completa, com o `bootloader.bin` |
 +| O Wi-Fi cai com o roteador perto | `POTENCIA_WIFI = 34` |
@@ -30579,7 +30914,7 @@ index 00000000..61dc82bf
 +`esp32/devices/lilygo-t8-c3.md`, explica a memória, a flash e as escolhas de pinos.
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/fios.cpp b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/fios.cpp
 new file mode 100644
-index 00000000..7ae936a0
+index 00000000..bd5cdd55
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/fios.cpp
 @@ -0,0 +1,117 @@
@@ -30638,7 +30973,7 @@ index 00000000..7ae936a0
 +                    const char *embaixo) {
 +  telaIniciar({ .sck = certo[0], .mosi = certo[1], .dc = certo[2], .reset = certo[3], .cs1 = valor(ajustes, quantos, "cs1"),
 +                .cs2 = valor(ajustes, quantos, "cs2"), .luz = valor(ajustes, quantos, "backlight") },
-+              valor(ajustes, quantos, "turn1"), valor(ajustes, quantos, "turn2"));
++              giro(ajustes, quantos, 1), giro(ajustes, quantos, 2));
 +  char texto[FIOS][12];
 +  const char *linhas[2 + FIOS] = { cima, embaixo };
 +  for (int i = 0; i < FIOS; i++) {
@@ -30787,7 +31122,7 @@ index 00000000..9b61aaae
 +#endif
 diff --git a/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/instalador.cpp b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/instalador.cpp
 new file mode 100644
-index 00000000..a77f854c
+index 00000000..d158175e
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/MuseT8C3/src/instalador.cpp
 @@ -0,0 +1,117 @@
@@ -30882,7 +31217,7 @@ index 00000000..a77f854c
 +  SERIAL_DA_PLACA.printf("\n\nInstalador do Muse %s para o %s\n", MUSE_VERSAO, pino("board") ? "ESP32-C3 Super Mini" : "LILYGO T8-C3");
 +  telaIniciar({ .sck = pino("sck"), .mosi = pino("mosi"), .dc = pino("dc"), .reset = pino("rst"), .cs1 = pino("cs1"),
 +                .cs2 = pino("cs2"), .luz = pino("backlight") },
-+              pino("turn1"), pino("turn2"));
++              giro(ajustes, quantos, 1), giro(ajustes, quantos, 2));
 +  const esp_partition_t *stage = parte(ESP_PARTITION_TYPE_DATA, "stage");
 +  conferirBootloader(stage);
 +  if (apagarTudo || !museInstalado()) {
@@ -30949,10 +31284,10 @@ index 00000000..86e1f255
 +#define SPI_DAS_TELAS FSPI
 diff --git a/esp32/tools/muse/devils_eye_arduino/comum/comum.cpp b/esp32/tools/muse/devils_eye_arduino/comum/comum.cpp
 new file mode 100644
-index 00000000..11a830bb
+index 00000000..0493bebf
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/comum/comum.cpp
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,137 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -31083,12 +31418,19 @@ index 00000000..11a830bb
 +  }
 +  return -1;
 +}
++
++int giro(const Ajuste *ajustes, size_t quantos, int tela) {
++  Preferences p;
++  const bool virada = p.begin(ESPACO, true) && p.getInt(tela == 1 ? "flip1" : "flip2", 0);
++  p.end();
++  return (valor(ajustes, quantos, tela == 1 ? "turn1" : "turn2") + (virada ? 2 : 0)) & 3;
++}
 diff --git a/esp32/tools/muse/devils_eye_arduino/comum/comum.h b/esp32/tools/muse/devils_eye_arduino/comum/comum.h
 new file mode 100644
-index 00000000..c90710b7
+index 00000000..d9da36ad
 --- /dev/null
 +++ b/esp32/tools/muse/devils_eye_arduino/comum/comum.h
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,45 @@
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -31132,6 +31474,8 @@ index 00000000..c90710b7
 +void apagarAjustes();
 +void guardarAjustes(const Ajuste *ajustes, size_t quantos);
 +int valor(const Ajuste *ajustes, size_t quantos, const char *nome);
++/* O giro da tela 1 ou 2: o do sketch, mais meia volta se o dono a virou pelo menu ou pelo Muse. */
++int giro(const Ajuste *ajustes, size_t quantos, int tela);
 diff --git a/esp32/tools/muse/devils_eye_arduino/comum/instalador.h b/esp32/tools/muse/devils_eye_arduino/comum/instalador.h
 new file mode 100644
 index 00000000..6faacb28

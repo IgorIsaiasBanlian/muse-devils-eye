@@ -1,3 +1,11 @@
+- **As telas giram 180 graus, juntas ou uma de cada vez.** No menu do botão há três itens novos: "Girar as duas telas", "Girar o avatar" e "Girar o painel". Toque até o item e segure.
+- **O Muse também gira.** Peça "gire as telas em 180 graus" ou "gire só o painel". O comando é `panel.set_rotation`, e a posição de cada tela aparece em `rotation`, no `panel.status`.
+- **Vale para tudo o que aparece:** avatar, textos, clima, relógio, menu, avisos, pareamento e atualização. A imagem é a mesma, só virada.
+- **A escolha fica gravada.** Ela continua depois de desligar, de atualizar pela internet e de gravar o sketch de novo.
+- Avatar, expressões, fonte, brilho, pareamento, Wi-Fi, relógio e contagem de reinícios continuam como estavam. Não precisa mudar o sketch.
+
+Da 1.8.2, se você ainda não a instalou:
+
 - **A placa não reinicia mais sozinha de hora em hora.** Isso acontecia nas ESP32-C3 com um texto no display 2: ao renovar a credencial com o Muse, a memória acabava por um instante, bem na hora de desenhar.
 - **A renovação ocupa menos memória.** A sessão antiga é encerrada antes de a nova conexão abrir, e o display 2 mostra "Conectando" por uns segundos, como antes.
 - **O desenho tem memória própria.** Mesmo que o resto da placa fique sem nenhuma, os textos, o anel e o menu continuam. As telas são as mesmas, sem nenhuma mudança visual.

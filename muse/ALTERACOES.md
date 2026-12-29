@@ -4,6 +4,16 @@
 novos, das placas. O que toca em código compartilhado está abaixo, sempre atrás
 de uma opção de configuração. Nas outras placas do SDK essas opções ficam desligadas.
 
+## Desde a 1.8.2, para girar as telas
+
+| Arquivo | Mudança | Opção |
+| --- | --- | --- |
+| `components/muse/boards/board_ll_cardis_m.c` | o giro de cada display pode mudar com a placa ligada. Quem vira a imagem é o controlador do display (MADCTL), sem copiar nada na memória | `MUSE_CARDIS` |
+| `components/muse/boards/ll_cardis_m/` | os ajustes `flip1` e `flip2`, gravados com os outros da placa; `panel.set_rotation`; `rotation` no `panel.status`; `>panel.rotation=` no console | `MUSE_CARDIS` |
+| `components/muse/muse_menu.c`, `muse_lang.c` | três itens no menu do botão, com a tradução | `MUSE_CARDIS`; nas outras placas o menu é o de antes |
+| `main/noise_control.cpp` | o comando novo na lista que o Muse recebe | `MUSE_LL_CARDIS_M_COMMANDS` |
+| `tools/muse/devils_eye_arduino/` | o instalador desenha as telas na posição escolhida | |
+
 ## Desde a 1.8.1, para a queda de hora em hora
 
 | Arquivo | Mudança | Opção |
